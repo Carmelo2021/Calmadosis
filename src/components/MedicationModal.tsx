@@ -374,7 +374,7 @@ export function MedicationModal({
           <div className="grid grid-cols-1 gap-4 border-t border-slate-100 pt-5 sm:grid-cols-2">
             <div>
               <label htmlFor="med-stock" className="block text-sm font-medium text-slate-700">
-                Stock actual ({form.unitName})
+                En botiquín ({form.unitName})
               </label>
               <input
                 id="med-stock"

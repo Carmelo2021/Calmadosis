@@ -101,7 +101,7 @@ export function CaregiverOverview({
         </div>
 
         <div className="p-5">
-          <p className="text-xs font-medium text-slate-500">Alertas de stock</p>
+          <p className="text-xs font-medium text-slate-500">Alertas del botiquín</p>
           <p
             className={`mt-2 font-mono text-2xl font-semibold tabular-nums ${
               lowStockCount > 0 ? 'text-amber-700' : 'text-emerald-700'
@@ -114,7 +114,7 @@ export function CaregiverOverview({
             onClick={onGoToStock}
             className="mt-1 text-xs font-medium text-teal-700 hover:underline cursor-pointer"
           >
-            {lowStockCount > 0 ? 'Revisar botiquín' : 'Todo con stock'}
+            {lowStockCount > 0 ? 'Revisar botiquín' : 'Botiquín al día'}
           </button>
         </div>
 
@@ -140,7 +140,7 @@ export function CaregiverOverview({
 
         {alerts.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white px-5 py-6 text-sm text-slate-600">
-            Todo en orden. El stock está cubierto y no hay tomas atrasadas para {patientName}.
+            Todo en orden. El botiquín está cubierto y no hay tomas atrasadas para {patientName}.
           </div>
         ) : (
           <div className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white">
@@ -224,7 +224,7 @@ export function CaregiverOverview({
             Seguimiento diario de {patientName}
           </h2>
           <span className="text-xs text-slate-500">
-            Las confirmaciones actualizan el stock automáticamente
+            Las confirmaciones actualizan el botiquín automáticamente
           </span>
         </div>
 

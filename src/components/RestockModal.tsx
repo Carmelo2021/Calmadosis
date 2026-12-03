@@ -51,7 +51,7 @@ export function RestockModal({ medication, onClose, onConfirmRestock }: RestockM
       <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <h2 id="restock-modal-title" className="text-lg font-bold text-slate-900">
-            Reponer stock
+            Reponer botiquín
           </h2>
           <button
             type="button"
@@ -71,7 +71,7 @@ export function RestockModal({ medication, onClose, onConfirmRestock }: RestockM
                 {medication.name} {medication.strength}
               </p>
               <p className="text-sm text-slate-500">
-                Stock actual:{' '}
+                Botiquín actual:{' '}
                 <span className="font-mono font-semibold tabular-nums text-slate-800">
                   {medication.stock} {medication.unitName}
                 </span>
@@ -129,7 +129,7 @@ export function RestockModal({ medication, onClose, onConfirmRestock }: RestockM
 
           <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
             <div className="flex items-center justify-between">
-              <span>Nuevo stock total</span>
+              <span>Nuevo total en botiquín</span>
               <span className="font-mono font-semibold tabular-nums text-slate-900">
                 {simulatedMed.stock} {medication.unitName}
               </span>

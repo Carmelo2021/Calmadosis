@@ -1,4 +1,4 @@
-import { Bell, Check, Clock, RotateCcw, Shield, Sun } from 'lucide-react';
+import { Bell, Check, Clock, RotateCcw, Shield, Sun, Volume2 } from 'lucide-react';
 import type {
   DayBucket,
   ProfileSettings,
@@ -12,6 +12,7 @@ import {
   getFocalDose,
   getPatientGreeting,
 } from '../utils/pillboxEngine';
+import { speakFriendlyText } from '../services/nativeBridge';
 import { PatientAvatar } from './PatientAvatar';
 import { PillVisual } from './PillVisual';
 
@@ -81,7 +82,7 @@ export function PatientView({
   return (
     <div className="min-h-screen bg-[#F6F8F7] text-slate-900">
       {/* Clean 3-zone top bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md pt-safe">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
           <a
             href="#inicio-paciente"
@@ -217,11 +218,28 @@ export function PatientView({
                 data-testid="patient-focal-card"
                 className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-10"
               >
-                <div className="flex items-center justify-between gap-4 text-sm font-medium text-teal-800">
+                <div className="flex flex-wrap items-center justify-between gap-3 text-base font-semibold text-teal-800">
                   <span>{focalCopy.eyebrow}</span>
-                  <span className="font-mono text-base font-semibold tabular-nums text-slate-900">
-                    {focalDose.slot.time}
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakFriendlyText(
+                          `${profile.patientName}, ${focalCopy.headline}. ${focalDose.medication.dosageLabel}${
+                            focalDose.slot.cue ? `, ${focalDose.slot.cue}` : ''
+                          }. ${focalCopy.helper}`
+                        )
+                      }
+                      aria-label={`Escuchar indicación de ${focalDose.medication.name}`}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-sm font-semibold text-teal-900 transition-colors hover:bg-teal-100 cursor-pointer"
+                    >
+                      <Volume2 className="h-4 w-4 text-teal-800" aria-hidden="true" />
+                      <span>Escuchar</span>
+                    </button>
+                    <span className="font-mono text-lg font-bold tabular-nums text-slate-900">
+                      {focalDose.slot.time}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="mt-6 flex flex-col gap-6 sm:flex-row sm:items-center">
@@ -234,22 +252,32 @@ export function PatientView({
                     <h2 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
                       {focalDose.medication.name}
                     </h2>
-                    <p className="mt-2 text-lg font-medium text-slate-700">
+                    <p className="mt-2 text-lg font-semibold text-slate-800">
                       {focalDose.medication.dosageLabel}
                       {focalDose.slot.cue ? ` · ${focalDose.slot.cue}` : ''}
+                    </p>
+                    <p className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-800">
+                      <span>
+                        En tu botiquín quedan{' '}
+                        <span className="font-mono tabular-nums text-teal-900">
+                          {focalDose.medication.stock}
+                        </span>{' '}
+                        {focalDose.medication.unitName}
+                      </span>
                     </p>
                   </div>
                 </div>
 
-                <p className="mt-6 text-base leading-relaxed text-slate-600">
+                <p className="mt-6 text-lg leading-relaxed text-slate-700">
                   {focalCopy.helper}
                 </p>
 
-                <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+                <div className="mt-8 flex flex-col gap-4 sm:flex-row">
                   <button
                     type="button"
                     onClick={() => onTakeDose(focalDose.medication.id, focalDose.slot.id)}
-                    className="inline-flex min-h-[58px] flex-1 items-center justify-center gap-3 rounded-2xl bg-teal-700 px-8 py-4 text-lg font-semibold text-white transition-colors hover:bg-teal-800 active:scale-[0.99] whitespace-nowrap cursor-pointer"
+                    aria-label={`Confirmar toma de ${focalDose.medication.name}, ${focalDose.medication.dosageLabel}, programada a las ${focalDose.slot.time}`}
+                    className="inline-flex min-h-[60px] flex-1 items-center justify-center gap-3 rounded-2xl bg-teal-700 px-8 py-4 text-lg font-semibold text-white transition-colors hover:bg-teal-800 active:scale-[0.99] whitespace-nowrap cursor-pointer"
                   >
                     <Check className="h-6 w-6" aria-hidden="true" />
                     <span>Ya la tomé</span>
@@ -258,9 +286,10 @@ export function PatientView({
                   <button
                     type="button"
                     onClick={() => onSnoozeDose(focalDose.medication.id, focalDose.slot.id)}
-                    className="inline-flex min-h-[58px] items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-6 py-4 text-base font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+                    aria-label={`Posponer ${focalDose.medication.name} por ${reminderSettings.snoozeMinutes} minutos`}
+                    className="inline-flex min-h-[60px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-slate-50 px-6 py-4 text-base font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <Clock className="h-5 w-5 text-slate-500" aria-hidden="true" />
+                    <Clock className="h-5 w-5 text-slate-700" aria-hidden="true" />
                     <span>Recordarme en {reminderSettings.snoozeMinutes} min</span>
                   </button>
                 </div>
@@ -371,8 +400,15 @@ export function PatientView({
                                   <span>{item.medication.dosageLabel}</span>
                                 </p>
                                 {item.slot.cue && (
-                                  <p className="truncate text-xs text-slate-500">{item.slot.cue}</p>
+                                  <p className="truncate text-xs text-slate-600">{item.slot.cue}</p>
                                 )}
+                                <p className="mt-0.5 text-xs font-medium text-slate-700">
+                                  Botiquín:{' '}
+                                  <span className="font-mono tabular-nums text-slate-900">
+                                    {item.medication.stock}
+                                  </span>{' '}
+                                  {item.medication.unitName}
+                                </p>
                               </div>
                             </div>
 

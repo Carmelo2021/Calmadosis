@@ -80,7 +80,7 @@ export function CaregiverStock({
 
           <div
             role="group"
-            aria-label="Filtrar por nivel de stock"
+            aria-label="Filtrar por nivel de botiquín"
             className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1 self-start"
           >
             <button
@@ -103,7 +103,7 @@ export function CaregiverStock({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Stock bajo ({lowCount})
+              Botiquín bajo ({lowCount})
             </button>
             <button
               type="button"
@@ -139,7 +139,7 @@ export function CaregiverStock({
           </p>
           <p className="mt-1 text-sm text-slate-500">
             {medications.length === 0
-              ? 'Agrega el primer medicamento para gestionar su stock y recordatorios.'
+              ? 'Agrega el primer medicamento para gestionar su botiquín y recordatorios.'
               : 'Prueba limpiando la búsqueda o seleccionando otra categoría.'}
           </p>
           {medications.length === 0 && (
@@ -161,7 +161,7 @@ export function CaregiverStock({
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
                   <th className="px-5 py-3.5">Medicamento</th>
                   <th className="px-4 py-3.5">Horarios</th>
-                  <th className="px-4 py-3.5 text-right">Stock</th>
+                  <th className="px-4 py-3.5 text-right">Botiquín</th>
                   <th className="px-4 py-3.5 text-right">Cobertura</th>
                   <th className="px-5 py-3.5 text-right">Acciones</th>
                 </tr>
@@ -172,7 +172,7 @@ export function CaregiverStock({
                     projection.health === 'critical'
                       ? 'Crítico'
                       : projection.health === 'low'
-                        ? 'Stock bajo'
+                        ? 'Botiquín bajo'
                         : 'Suficiente';
                   const healthClass =
                     projection.health === 'critical'
@@ -284,7 +284,7 @@ export function CaregiverStock({
                             <button
                               type="button"
                               onClick={() => onOpenRestock(med)}
-                              aria-label={`Reponer stock de ${med.name}`}
+                              aria-label={`Reponer botiquín de ${med.name}`}
                               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-1.5 text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100 whitespace-nowrap cursor-pointer"
                             >
                               <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />

@@ -44,6 +44,7 @@ export interface DoseLogEntry {
   actedAt: string; // ISO timestamp
   actedBy: 'patient' | 'caregiver';
   snoozedUntilMinutes?: number; // Minutes since midnight when snooze ends
+  deductedUnits?: number; // Actual stock units deducted when marked taken
 }
 
 export type HistoryEventType = 'taken' | 'skipped' | 'snoozed' | 'restock' | 'reminder_sent';

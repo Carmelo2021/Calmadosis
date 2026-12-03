@@ -27,6 +27,19 @@ import {
   undoDoseAction,
 } from './utils/pillboxEngine';
 import { playFriendlyChime } from './utils/sound';
+import {
+  registerAndroidBackHandler,
+  scheduleDailyDoseNotifications,
+  triggerGentleHaptic,
+} from './services/nativeBridge';
+import {
+  fetchRemoteState,
+  hasPendingSync,
+  hasRemoteBackend,
+  loadNativeCache,
+  pushRemoteState,
+  saveNativeCache,
+} from './services/syncService';
 
 export default function App() {
   const [state, setState] = useState<PillboxState>(() => loadPillboxState());
@@ -57,11 +70,97 @@ export default function App() {
 
   const [caregiverFeedback, setCaregiverFeedback] = useState<string | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
+  const hydratedRef = useRef(false);
 
-  // Persist to localStorage on every state update
+  // Hydrate from Android native cache & MongoDB Atlas API on startup
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const nativeCached = await loadNativeCache();
+      if (active && nativeCached) {
+        setState(nativeCached);
+      }
+      if (hasRemoteBackend()) {
+        const remote = await fetchRemoteState();
+        if (active && remote) {
+          setState(remote);
+          savePillboxState(remote);
+          void saveNativeCache(remote);
+        }
+      }
+      if (active) {
+        hydratedRef.current = true;
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist locally (Web + Android Preferences) and sync to MongoDB Atlas API (debounced)
   useEffect(() => {
     savePillboxState(state);
+    void saveNativeCache(state);
+
+    if (!hydratedRef.current || !hasRemoteBackend()) return;
+    const timer = window.setTimeout(() => {
+      void pushRemoteState(state);
+    }, 600);
+    return () => window.clearTimeout(timer);
   }, [state]);
+
+  // Retry offline-queued sync when Android/Web regains connectivity
+  useEffect(() => {
+    const handleOnline = () => {
+      if (hasRemoteBackend() && hasPendingSync()) {
+        void pushRemoteState(state);
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [state]);
+
+  // Keep Android local notifications in sync with active medications
+  useEffect(() => {
+    void scheduleDailyDoseNotifications(state.medications, state.profile.patientName);
+  }, [state.medications, state.profile.patientName]);
+
+  // Predictable Android hardware/gesture back button handling
+  useEffect(() => {
+    return registerAndroidBackHandler(() => {
+      if (pinModalOpen) {
+        setPinModalOpen(false);
+        return true;
+      }
+      if (medModalOpen) {
+        setMedModalOpen(false);
+        setEditingMed(null);
+        return true;
+      }
+      if (restockMed) {
+        setRestockMed(null);
+        return true;
+      }
+      if (viewMode === 'caregiver') {
+        if (caregiverSection !== 'overview') {
+          setCaregiverSection('overview');
+        } else {
+          setViewMode('patient');
+        }
+        return true;
+      }
+      return false;
+    });
+  }, [pinModalOpen, medModalOpen, restockMed, viewMode, caregiverSection]);
+
+  // Clean up feedback timer on unmount
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   // Keep clock updated every 30 seconds
   useEffect(() => {
@@ -119,6 +218,7 @@ export default function App() {
     scheduleId: string,
     actor: 'patient' | 'caregiver'
   ) => {
+    void triggerGentleHaptic();
     const med = state.medications.find((m) => m.id === medicationId);
     setState((prev) => markDoseTaken(prev, medicationId, scheduleId, todayKey, actor, new Date()));
 
@@ -139,6 +239,7 @@ export default function App() {
   };
 
   const handleSnoozeDose = (medicationId: string, scheduleId: string) => {
+    void triggerGentleHaptic();
     setState((prev) =>
       snoozeDose(
         prev,

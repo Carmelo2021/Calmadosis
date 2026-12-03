@@ -13,11 +13,15 @@ export function PinModal({ open, expectedPin, onSuccess, onClose }: PinModalProp
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (open) {
-      setPin('');
-      setError('');
-    }
-  }, [open]);
+    if (!open) return;
+    setPin('');
+    setError('');
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -50,7 +54,7 @@ export function PinModal({ open, expectedPin, onSuccess, onClose }: PinModalProp
             type="button"
             onClick={onClose}
             aria-label="Cerrar acceso por PIN"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 cursor-pointer"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-slate-100 cursor-pointer"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -65,7 +69,7 @@ export function PinModal({ open, expectedPin, onSuccess, onClose }: PinModalProp
               id="caregiver-pin-input"
               type="password"
               inputMode="numeric"
-              maxLength={6}
+              maxLength={4}
               value={pin}
               onChange={(e) => {
                 setPin(e.target.value);

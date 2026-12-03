@@ -314,9 +314,9 @@ export function computeSmartAlerts(
         category: 'stock',
         severity: 'critical',
         medicationId: med.id,
-        title: `Stock crítico: ${med.name} ${med.strength}`,
+        title: `Botiquín crítico: ${med.name} ${med.strength}`,
         description: daysCopy,
-        actionLabel: 'Reponer stock',
+        actionLabel: 'Reponer botiquín',
       });
     } else if (projection.health === 'low') {
       alerts.push({
@@ -324,9 +324,9 @@ export function computeSmartAlerts(
         category: 'stock',
         severity: 'warning',
         medicationId: med.id,
-        title: `Stock bajo: ${med.name} ${med.strength}`,
+        title: `Botiquín bajo: ${med.name} ${med.strength}`,
         description: `Quedan ${med.stock} ${med.unitName} (${projection.daysRemaining} días · agota ${projection.depletionDateLabel}).`,
-        actionLabel: 'Reponer stock',
+        actionLabel: 'Reponer botiquín',
       });
     }
   }
@@ -379,9 +379,11 @@ export function markDoseTaken(
     return state;
   }
 
+  const actualDeducted = Math.min(medication.stock, medication.unitsPerDose);
+
   const nextMedications = state.medications.map((m) =>
     m.id === medicationId
-      ? { ...m, stock: Math.max(0, m.stock - m.unitsPerDose) }
+      ? { ...m, stock: Math.max(0, m.stock - actualDeducted) }
       : m
   );
 
@@ -394,6 +396,7 @@ export function markDoseTaken(
     status: 'taken',
     actedAt: now.toISOString(),
     actedBy: actor,
+    deductedUnits: actualDeducted,
   };
 
   const nextLogs = existing
@@ -435,7 +438,9 @@ export function undoDoseAction(
   const shouldRestoreStock = existing.status === 'taken';
   const nextMedications = shouldRestoreStock
     ? state.medications.map((m) =>
-        m.id === medicationId ? { ...m, stock: m.stock + m.unitsPerDose } : m
+        m.id === medicationId
+          ? { ...m, stock: m.stock + (existing.deductedUnits ?? m.unitsPerDose) }
+          : m
       )
     : state.medications;
 
@@ -589,7 +594,7 @@ export function restockMedication(
     type: 'restock',
     medicationId,
     medicationName: `${medication.name} ${medication.strength}`.trim(),
-    detail: `Reposición de +${amount} ${medication.unitName} (stock total: ${nextStock})`,
+    detail: `Reposición de +${amount} ${medication.unitName} (botiquín total: ${nextStock})`,
     actor: 'caregiver',
   };
 
@@ -678,10 +683,10 @@ export function validateMedicationForm(input: MedicationFormInput): MedicationVa
     errors.unitsPerDose = 'Las unidades por toma deben ser al menos 1.';
   }
   if (!Number.isFinite(input.stock) || input.stock < 0) {
-    errors.stock = 'El stock inicial no puede ser negativo.';
+    errors.stock = 'La cantidad inicial en el botiquín no puede ser negativa.';
   }
   if (!Number.isFinite(input.lowStockDays) || input.lowStockDays < 1) {
-    errors.lowStockDays = 'El aviso de stock bajo debe ser de al menos 1 día.';
+    errors.lowStockDays = 'El aviso de botiquín bajo debe ser de al menos 1 día.';
   }
   if (!input.schedules || input.schedules.length === 0) {
     errors.schedules = 'Agrega al menos un horario diario.';

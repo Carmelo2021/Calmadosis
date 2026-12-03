@@ -50,7 +50,7 @@ interface CaregiverViewProps {
 
 const NAV_ITEMS: { id: CaregiverSection; label: string; shortLabel: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Resumen', shortLabel: 'Resumen', icon: LayoutDashboard },
-  { id: 'stock', label: 'Stock y Botiquín', shortLabel: 'Stock', icon: Package },
+  { id: 'stock', label: 'Botiquín', shortLabel: 'Botiquín', icon: Package },
   { id: 'reminders', label: 'Recordatorios', shortLabel: 'Avisos', icon: Bell },
   { id: 'history', label: 'Historial y Perfil', shortLabel: 'Historial', icon: History },
 ];
@@ -243,7 +243,7 @@ export function CaregiverView({
       {/* Mobile Bottom Tab Bar (56px height -> well under 15% cap on 844px mobile viewport) */}
       <nav
         aria-label="Navegación móvil de cuidador"
-        className="fixed right-0 bottom-0 left-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden"
+        className="fixed right-0 bottom-0 left-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe lg:hidden"
       >
         <div className="grid h-14 grid-cols-4 items-center">
           {NAV_ITEMS.map((item) => {

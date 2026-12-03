@@ -146,7 +146,7 @@ export function CaregiverHistory({
                 [
                   { id: 'all', label: 'Todo' },
                   { id: 'taken', label: 'Tomas' },
-                  { id: 'restock', label: 'Stock' },
+                  { id: 'restock', label: 'Botiquín' },
                   { id: 'other', label: 'Avisos' },
                 ] as const
               ).map((tab) => (
