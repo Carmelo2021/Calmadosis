@@ -1,0 +1,6 @@
+{
+  "name": "CalmaDosis",
+  "description": "Pastillero digital con control de stock, recordatorios amigables e inteligentes y vistas diferenciadas para el paciente y su cuidador.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
