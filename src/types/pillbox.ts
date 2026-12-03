@@ -147,3 +147,49 @@ export interface PillboxState {
   reminderSettings: ReminderSettings;
   profile: ProfileSettings;
 }
+
+export type PairingRole = 'patient' | 'caregiver';
+
+export interface LinkedDeviceInfo {
+  deviceId: string;
+  role: PairingRole;
+  deviceLabel: string;
+  pairedAt: string;
+  lastSeenAt: string;
+  isCurrentDevice?: boolean;
+}
+
+export interface PairingSession {
+  accountId: string;
+  deviceId: string;
+  linkToken: string;
+  role: PairingRole;
+  deviceLabel: string;
+  linkedAt: string;
+  mode: 'remote' | 'local-demo';
+}
+
+export interface PairingCodeChallenge {
+  code: string; // 6 digits without dash, e.g. "482917"
+  targetRole: PairingRole;
+  expiresAt: string; // ISO timestamp
+  accountId: string;
+  mode: 'remote' | 'local-demo';
+}
+
+export type SyncConnectionState =
+  | 'live'
+  | 'syncing'
+  | 'local'
+  | 'offline'
+  | 'error'
+  | 'revoked';
+
+export interface SyncStatusSnapshot {
+  connection: SyncConnectionState;
+  revision: number;
+  lastSyncedAt: string | null;
+  pendingChanges: boolean;
+  linkedDevicesCount: number;
+  errorMessage?: string;
+}

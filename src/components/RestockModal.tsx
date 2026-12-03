@@ -17,11 +17,15 @@ export function RestockModal({ medication, onClose, onConfirmRestock }: RestockM
   const [error, setError] = useState<string>('');
 
   useEffect(() => {
-    if (medication) {
-      setAmount(30);
-      setError('');
-    }
-  }, [medication]);
+    if (!medication) return;
+    setAmount(30);
+    setError('');
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [medication, onClose]);
 
   if (!medication) return null;
 
@@ -57,7 +61,7 @@ export function RestockModal({ medication, onClose, onConfirmRestock }: RestockM
             type="button"
             onClick={onClose}
             aria-label="Cerrar reposición"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>

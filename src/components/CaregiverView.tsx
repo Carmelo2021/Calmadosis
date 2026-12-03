@@ -3,6 +3,7 @@ import {
   ClipboardList,
   History,
   LayoutDashboard,
+  Link2,
   Package,
 } from 'lucide-react';
 import type {
@@ -14,7 +15,9 @@ import type {
   ReminderSettings,
   ScheduledDoseItem,
   SmartAlert,
+  SyncStatusSnapshot,
 } from '../types/pillbox';
+import { formatRelativeSyncTime } from '../utils/pairingUtils';
 import { CaregiverHistory } from './CaregiverHistory';
 import { CaregiverOverview } from './CaregiverOverview';
 import { CaregiverReminders } from './CaregiverReminders';
@@ -32,8 +35,10 @@ interface CaregiverViewProps {
   overallAdherenceRate: number;
   activity: ActivityEvent[];
   reminderSettings: ReminderSettings;
+  syncStatus: SyncStatusSnapshot;
   feedbackBanner: string | null;
   onSwitchToPatient: () => void;
+  onOpenPairing: () => void;
   onAddMedication: () => void;
   onEditMedication: (medication: Medication) => void;
   onDeleteMedication: (medicationId: string) => void;
@@ -66,8 +71,10 @@ export function CaregiverView({
   overallAdherenceRate,
   activity,
   reminderSettings,
+  syncStatus,
   feedbackBanner,
   onSwitchToPatient,
+  onOpenPairing,
   onAddMedication,
   onEditMedication,
   onDeleteMedication,
@@ -84,6 +91,30 @@ export function CaregiverView({
   const currentMeta = NAV_ITEMS.find((n) => n.id === activeSection) ?? NAV_ITEMS[0];
 
   const criticalCount = alerts.filter((a) => a.severity === 'critical').length;
+
+  const syncDotClass =
+    syncStatus.connection === 'live'
+      ? 'bg-emerald-500'
+      : syncStatus.connection === 'syncing'
+        ? 'bg-teal-500 animate-pulse'
+        : syncStatus.connection === 'offline' || syncStatus.connection === 'error'
+          ? 'bg-amber-500'
+          : syncStatus.connection === 'revoked'
+            ? 'bg-rose-500'
+            : 'bg-teal-600';
+
+  const syncShortLabel =
+    syncStatus.connection === 'live'
+      ? 'En vivo'
+      : syncStatus.connection === 'syncing'
+        ? 'Sincronizando'
+        : syncStatus.connection === 'offline'
+          ? 'Sin red'
+          : syncStatus.connection === 'revoked'
+            ? 'Revocado'
+            : syncStatus.linkedDevicesCount > 0
+              ? `Vinculado (${syncStatus.linkedDevicesCount})`
+              : 'Vincular';
 
   return (
     <div className="min-h-screen bg-[#F6F8F7] text-slate-900 pb-20 lg:pb-0">
@@ -144,15 +175,30 @@ export function CaregiverView({
             })}
           </nav>
 
-          <div className="border-t border-slate-100 px-5 py-4 text-xs text-slate-500">
-            Los cambios se sincronizan al instante con la vista de {profile.patientName}.
+          <div className="border-t border-slate-100 px-5 py-4 space-y-2.5 text-xs text-slate-600">
+            <div className="flex items-center gap-2 font-medium text-slate-800">
+              <span className={`h-2 w-2 shrink-0 rounded-full ${syncDotClass}`} aria-hidden="true" />
+              <span>{syncShortLabel}</span>
+              <span className="text-slate-400">·</span>
+              <span className="truncate text-slate-500">
+                {formatRelativeSyncTime(syncStatus.lastSyncedAt)}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenPairing}
+              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-1.5 text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100 cursor-pointer"
+            >
+              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Vincular dispositivos</span>
+            </button>
           </div>
         </aside>
 
         {/* Main Workspace */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top Bar */}
-          <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
+          <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md pt-safe">
             <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6 lg:h-16 lg:px-8">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-display text-base font-bold text-teal-800 lg:hidden whitespace-nowrap">
@@ -167,14 +213,25 @@ export function CaregiverView({
                 </h1>
               </div>
 
-              <div className="flex items-center gap-2.5 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onOpenPairing}
+                  aria-label="Abrir vinculación y estado de sincronización"
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-950 transition-colors hover:bg-teal-100 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span className={`h-2 w-2 rounded-full ${syncDotClass}`} aria-hidden="true" />
+                  <Link2 className="h-3.5 w-3.5 text-teal-800" aria-hidden="true" />
+                  <span>{syncShortLabel}</span>
+                </button>
                 <button
                   type="button"
                   onClick={onSwitchToPatient}
                   className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:border-teal-300 hover:bg-teal-50 hover:text-teal-900 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <ClipboardList className="h-4 w-4 text-teal-700" aria-hidden="true" />
-                  <span>Vista Paciente</span>
+                  <span className="hidden sm:inline">Vista Paciente</span>
+                  <span className="sm:hidden">Paciente</span>
                 </button>
               </div>
             </div>
@@ -232,6 +289,8 @@ export function CaregiverView({
                 overallRate={overallAdherenceRate}
                 activity={activity}
                 profile={profile}
+                syncStatus={syncStatus}
+                onOpenPairing={onOpenPairing}
                 onUpdateProfile={onUpdateProfile}
                 onResetDemoData={onResetDemoData}
               />

@@ -85,6 +85,7 @@ activityEventSchema.index({ accountId: 1, timestamp: -1 });
 const pillboxAccountSchema = new Schema(
   {
     accountId: { type: String, required: true, unique: true, index: true },
+    revision: { type: Number, default: 1, min: 1 },
     profile: {
       patientName: { type: String, default: 'Elena' },
       caregiverName: { type: String, default: 'Sofía' },
@@ -100,6 +101,38 @@ const pillboxAccountSchema = new Schema(
   },
   { timestamps: true }
 );
+
+const pairingCodeSchema = new Schema(
+  {
+    code: { type: String, required: true, unique: true, index: true },
+    accountId: { type: String, required: true, index: true },
+    targetRole: { type: String, enum: ['patient', 'caregiver'], required: true },
+    createdByDeviceId: { type: String, required: true },
+    expiresAt: { type: Date, required: true },
+    usedAt: { type: Date, default: null },
+    attempts: { type: Number, default: 0, min: 0 },
+  },
+  { timestamps: true }
+);
+
+// Automatically remove expired pairing codes via MongoDB TTL index
+pairingCodeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+const linkedDeviceSchema = new Schema(
+  {
+    accountId: { type: String, required: true, index: true },
+    deviceId: { type: String, required: true },
+    role: { type: String, enum: ['patient', 'caregiver'], required: true },
+    deviceLabel: { type: String, required: true, trim: true },
+    tokenHash: { type: String, required: true, unique: true, index: true },
+    pairedAt: { type: String, required: true },
+    lastSeenAt: { type: String, required: true },
+    revokedAt: { type: String, default: null },
+  },
+  { timestamps: true }
+);
+
+linkedDeviceSchema.index({ accountId: 1, deviceId: 1 }, { unique: true });
 
 const deviceTokenSchema = new Schema(
   {
@@ -117,6 +150,9 @@ export type MedicationDoc = InferSchemaType<typeof medicationSchema>;
 export type DoseLogDoc = InferSchemaType<typeof doseLogSchema>;
 export type ActivityEventDoc = InferSchemaType<typeof activityEventSchema>;
 export type PillboxAccountDoc = InferSchemaType<typeof pillboxAccountSchema>;
+export type PairingCodeDoc = InferSchemaType<typeof pairingCodeSchema>;
+export type LinkedDeviceDoc = InferSchemaType<typeof linkedDeviceSchema>;
+export type DeviceTokenDoc = InferSchemaType<typeof deviceTokenSchema>;
 
 export const MedicationModel =
   mongoose.models.Medication || mongoose.model('Medication', medicationSchema);
@@ -126,5 +162,9 @@ export const ActivityEventModel =
   mongoose.models.ActivityEvent || mongoose.model('ActivityEvent', activityEventSchema);
 export const PillboxAccountModel =
   mongoose.models.PillboxAccount || mongoose.model('PillboxAccount', pillboxAccountSchema);
+export const PairingCodeModel =
+  mongoose.models.PairingCode || mongoose.model('PairingCode', pairingCodeSchema);
+export const LinkedDeviceModel =
+  mongoose.models.LinkedDevice || mongoose.model('LinkedDevice', linkedDeviceSchema);
 export const DeviceTokenModel =
   mongoose.models.DeviceToken || mongoose.model('DeviceToken', deviceTokenSchema);

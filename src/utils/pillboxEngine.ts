@@ -175,28 +175,26 @@ export function buildFriendlyReminderCopy(
       ? {
           eyebrow: 'Ahora toca',
           headline: `Es momento de tu ${item.medication.name}`,
-          helper: cueText
-            ? 'Tómala con calma y confírmala aquí cuando termines.'
-            : 'Tómala con un vaso de agua y confírmala con el botón de abajo.',
+          helper: cueText ? '' : 'Tómala con un vaso de agua.',
         }
       : {
-          eyebrow: 'Toma actual',
-          headline: `${item.medication.name} · ${item.slot.time}`,
-          helper: 'Confirma cuando hayas tomado esta dosis.',
+          eyebrow: 'Ahora toca',
+          headline: item.medication.name,
+          helper: '',
         };
   }
 
   if (item.status === 'overdue') {
     return tone === 'warm'
       ? {
-          eyebrow: 'Recordatorio amable',
+          eyebrow: 'Pendiente de hoy',
           headline: `${name}, aún tienes pendiente ${item.medication.name}`,
-          helper: `Estaba prevista para las ${item.slot.time}. Sin prisas, puedes tomarla ahora y confirmarla aquí.`,
+          helper: `Era a las ${item.slot.time}. Sin prisas, puedes tomarla ahora.`,
         }
       : {
           eyebrow: 'Pendiente',
-          headline: `${item.medication.name} (${item.slot.time})`,
-          helper: 'Toma pendiente de confirmación.',
+          headline: item.medication.name,
+          helper: `Programada a las ${item.slot.time}.`,
         };
   }
 
@@ -204,13 +202,13 @@ export function buildFriendlyReminderCopy(
     const resumeTime = item.snoozedUntilLabel ?? item.slot.time;
     return tone === 'warm'
       ? {
-          eyebrow: 'Pospuesta con calma',
-          headline: `Te volveré a avisar a las ${resumeTime}`,
-          helper: `Si ya tomaste ${item.medication.name}, puedes confirmarla en cualquier momento.`,
+          eyebrow: `Nuevo aviso · ${resumeTime}`,
+          headline: `Te avisaremos a las ${resumeTime}`,
+          helper: `Si ya tomaste ${item.medication.name}, confírmala aquí.`,
         }
       : {
-          eyebrow: `Recordatorio a las ${resumeTime}`,
-          headline: `${item.medication.name}`,
+          eyebrow: `Aviso · ${resumeTime}`,
+          headline: item.medication.name,
           helper: 'Pospuesta temporalmente.',
         };
   }
@@ -218,13 +216,13 @@ export function buildFriendlyReminderCopy(
   // Upcoming
   return tone === 'warm'
     ? {
-        eyebrow: `Próxima toma · ${item.slot.time}`,
+        eyebrow: 'Próxima toma',
         headline: `Luego toca ${item.medication.name}`,
-        helper: 'Te avisaremos suavemente cuando llegue la hora.',
+        helper: 'Aún no es la hora. Te avisaremos cuando toque.',
       }
     : {
-        eyebrow: `Siguiente · ${item.slot.time}`,
-        headline: `${item.medication.name}`,
+        eyebrow: 'Próxima toma',
+        headline: item.medication.name,
         helper: 'Programada para más tarde.',
       };
 }
@@ -472,11 +470,13 @@ export function snoozeDose(
     (l) => l.dateKey === dateKey && l.medicationId === medicationId && l.scheduleId === scheduleId
   );
 
-  // If previously taken, restore stock before changing to snoozed
+  // If previously taken, restore exact deducted stock before changing to snoozed
   const nextMedications =
     existing?.status === 'taken'
       ? state.medications.map((m) =>
-          m.id === medicationId ? { ...m, stock: m.stock + m.unitsPerDose } : m
+          m.id === medicationId
+            ? { ...m, stock: m.stock + (existing.deductedUnits ?? m.unitsPerDose) }
+            : m
         )
       : state.medications;
 
@@ -535,7 +535,9 @@ export function markDoseSkipped(
   const nextMedications =
     existing?.status === 'taken'
       ? state.medications.map((m) =>
-          m.id === medicationId ? { ...m, stock: m.stock + m.unitsPerDose } : m
+          m.id === medicationId
+            ? { ...m, stock: m.stock + (existing.deductedUnits ?? m.unitsPerDose) }
+            : m
         )
       : state.medications;
 

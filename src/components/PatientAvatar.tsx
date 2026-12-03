@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import patientAvatarImg from '../assets/images/avatar_patient_elena_1795939117522.jpg';
 
-const PATIENT_AVATAR_URL = '/src/assets/images/avatar_patient_elena_1795939117522.jpg';
+const PATIENT_AVATAR_URL = patientAvatarImg;
 
 interface PatientAvatarProps {
   name: string;

@@ -1,18 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CaregiverView } from './components/CaregiverView';
 import { MedicationModal } from './components/MedicationModal';
+import { PairingModal } from './components/PairingModal';
 import { PatientView } from './components/PatientView';
 import { PinModal } from './components/PinModal';
 import { RestockModal } from './components/RestockModal';
 import { createSeedState, loadPillboxState, savePillboxState } from './data/seedData';
 import type {
   CaregiverSection,
+  LinkedDeviceInfo,
   Medication,
   MedicationFormInput,
+  PairingRole,
+  PairingSession,
   PillboxState,
   ProfileSettings,
   ReminderSettings,
   ScheduledDoseItem,
+  SyncStatusSnapshot,
   ViewMode,
 } from './types/pillbox';
 import {
@@ -26,24 +31,43 @@ import {
   snoozeDose,
   undoDoseAction,
 } from './utils/pillboxEngine';
+import { extractPairingCodeFromSearch } from './utils/pairingUtils';
 import { playFriendlyChime } from './utils/sound';
 import {
   registerAndroidBackHandler,
+  registerAppResumeHandler,
   scheduleDailyDoseNotifications,
   triggerGentleHaptic,
 } from './services/nativeBridge';
 import {
-  fetchRemoteState,
+  broadcastLocalTabSync,
+  claimPairingCode,
+  createPairingCode,
+  fetchRemoteSnapshot,
+  getStoredRevision,
   hasPendingSync,
   hasRemoteBackend,
+  listLinkedDevices,
   loadNativeCache,
+  loadNativePairingSession,
+  loadPairingSession,
   pushRemoteState,
+  revokeLinkedDevice,
   saveNativeCache,
+  savePairingSession,
+  subscribeToLocalTabUpdates,
+  subscribeToRemoteEvents,
 } from './services/syncService';
 
 export default function App() {
   const [state, setState] = useState<PillboxState>(() => loadPillboxState());
-  const [viewMode, setViewMode] = useState<ViewMode>('patient');
+  const [pairingSession, setPairingSession] = useState<PairingSession | null>(() =>
+    loadPairingSession()
+  );
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const existing = loadPairingSession();
+    return existing?.role === 'caregiver' ? 'caregiver' : 'patient';
+  });
   const [caregiverSection, setCaregiverSection] = useState<CaregiverSection>('overview');
   const [now, setNow] = useState<Date>(() => new Date());
 
@@ -52,6 +76,23 @@ export default function App() {
   const [editingMed, setEditingMed] = useState<Medication | null>(null);
   const [restockMed, setRestockMed] = useState<Medication | null>(null);
   const [pinModalOpen, setPinModalOpen] = useState(false);
+
+  const [incomingPairingCode, setIncomingPairingCode] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? extractPairingCodeFromSearch(window.location.search) : null
+  );
+  const [pairingModalOpen, setPairingModalOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? Boolean(extractPairingCodeFromSearch(window.location.search))
+      : false
+  );
+  const [linkedDevices, setLinkedDevices] = useState<LinkedDeviceInfo[]>([]);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>(() => ({
+    connection: hasRemoteBackend() ? 'syncing' : 'local',
+    revision: getStoredRevision(),
+    lastSyncedAt: new Date().toISOString(),
+    pendingChanges: hasPendingSync(),
+    linkedDevicesCount: 0,
+  }));
 
   const [lastUndoable, setLastUndoable] = useState<{
     medicationId: string;
@@ -70,55 +111,303 @@ export default function App() {
 
   const [caregiverFeedback, setCaregiverFeedback] = useState<string | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
   const hydratedRef = useRef(false);
+  const applyingRemoteRef = useRef(false);
+  const revisionRef = useRef<number>(getStoredRevision());
+  const stateRef = useRef<PillboxState>(state);
+  const sseConnectedRef = useRef(false);
 
-  // Hydrate from Android native cache & MongoDB Atlas API on startup
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  const showCaregiverFeedback = useCallback((message: string) => {
+    setCaregiverFeedback(message);
+    if (feedbackTimerRef.current) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setCaregiverFeedback(null);
+    }, 4500);
+  }, []);
+
+  const refreshDevicesList = useCallback(async () => {
+    const devices = await listLinkedDevices();
+    setLinkedDevices(devices);
+    setSyncStatus((prev) => ({
+      ...prev,
+      linkedDevicesCount: devices.length,
+    }));
+  }, []);
+
+  const applyRemoteStateSafely = useCallback((nextState: PillboxState, revision?: number, updatedAt?: string) => {
+    applyingRemoteRef.current = true;
+    setState(nextState);
+    savePillboxState(nextState);
+    void saveNativeCache(nextState);
+    if (typeof revision === 'number' && revision > 0) {
+      revisionRef.current = revision;
+    }
+    setSyncStatus((prev) => ({
+      ...prev,
+      revision: typeof revision === 'number' && revision > 0 ? revision : prev.revision,
+      lastSyncedAt: updatedAt ?? new Date().toISOString(),
+      connection: hasRemoteBackend() ? (sseConnectedRef.current ? 'live' : 'local') : 'local',
+      pendingChanges: hasPendingSync(),
+    }));
+    window.setTimeout(() => {
+      applyingRemoteRef.current = false;
+    }, 0);
+  }, []);
+
+  const pullLatestFromServer = useCallback(
+    async (incremental = false) => {
+      if (!hasRemoteBackend()) {
+        await refreshDevicesList();
+        setSyncStatus((prev) => ({
+          ...prev,
+          lastSyncedAt: new Date().toISOString(),
+          connection: 'local',
+        }));
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSyncStatus((prev) => ({
+          ...prev,
+          connection: 'offline',
+          pendingChanges: hasPendingSync(),
+        }));
+        return;
+      }
+
+      const snapshot = await fetchRemoteSnapshot(incremental ? revisionRef.current : undefined);
+      if (!snapshot) {
+        setSyncStatus((prev) => ({
+          ...prev,
+          connection: typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error',
+        }));
+        return;
+      }
+
+      if (snapshot.revoked) {
+        await savePairingSession(null);
+        setPairingSession(null);
+        setSyncStatus((prev) => ({
+          ...prev,
+          connection: 'revoked',
+          linkedDevicesCount: 0,
+        }));
+        return;
+      }
+
+      revisionRef.current = snapshot.revision;
+      if (snapshot.changed && snapshot.state) {
+        applyRemoteStateSafely(snapshot.state, snapshot.revision, snapshot.updatedAt);
+      } else {
+        setSyncStatus((prev) => ({
+          ...prev,
+          revision: snapshot.revision,
+          lastSyncedAt: snapshot.updatedAt,
+          connection: sseConnectedRef.current ? 'live' : 'local',
+          pendingChanges: hasPendingSync(),
+        }));
+      }
+    },
+    [applyRemoteStateSafely, refreshDevicesList]
+  );
+
+  // Hydrate from Android native cache, pairing session & MongoDB Atlas API on startup
   useEffect(() => {
     let active = true;
     (async () => {
-      const nativeCached = await loadNativeCache();
+      const [nativeCached, nativeSession] = await Promise.all([
+        loadNativeCache(),
+        loadNativePairingSession(),
+      ]);
+
+      if (active && nativeSession) {
+        setPairingSession(nativeSession);
+      }
       if (active && nativeCached) {
+        applyingRemoteRef.current = true;
         setState(nativeCached);
+        window.setTimeout(() => {
+          applyingRemoteRef.current = false;
+        }, 0);
       }
-      if (hasRemoteBackend()) {
-        const remote = await fetchRemoteState();
-        if (active && remote) {
-          setState(remote);
-          savePillboxState(remote);
-          void saveNativeCache(remote);
-        }
-      }
+
       if (active) {
+        await pullLatestFromServer(false);
+        await refreshDevicesList();
         hydratedRef.current = true;
       }
     })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [pullLatestFromServer, refreshDevicesList]);
 
-  // Persist locally (Web + Android Preferences) and sync to MongoDB Atlas API (debounced)
+  // Persist locally (Web + Android Preferences), broadcast across tabs, and push to API (debounced)
   useEffect(() => {
     savePillboxState(state);
     void saveNativeCache(state);
 
-    if (!hydratedRef.current || !hasRemoteBackend()) return;
-    const timer = window.setTimeout(() => {
-      void pushRemoteState(state);
-    }, 600);
-    return () => window.clearTimeout(timer);
-  }, [state]);
+    if (applyingRemoteRef.current) return;
 
-  // Retry offline-queued sync when Android/Web regains connectivity
+    broadcastLocalTabSync(state, pairingSession?.deviceId);
+
+    if (!hydratedRef.current) return;
+
+    if (!hasRemoteBackend()) {
+      setSyncStatus((prev) => ({
+        ...prev,
+        lastSyncedAt: new Date().toISOString(),
+        connection: 'local',
+      }));
+      return;
+    }
+
+    setSyncStatus((prev) => ({ ...prev, connection: 'syncing' }));
+    const timer = window.setTimeout(async () => {
+      const result = await pushRemoteState(state, revisionRef.current);
+      if (result.revoked) {
+        await savePairingSession(null);
+        setPairingSession(null);
+        setSyncStatus((prev) => ({ ...prev, connection: 'revoked', linkedDevicesCount: 0 }));
+        return;
+      }
+      if (result.ok) {
+        if (result.revision) revisionRef.current = result.revision;
+        if (result.mergedState) {
+          applyRemoteStateSafely(result.mergedState, result.revision, result.syncedAt);
+        } else {
+          setSyncStatus((prev) => ({
+            ...prev,
+            revision: result.revision ?? prev.revision,
+            lastSyncedAt: result.syncedAt ?? new Date().toISOString(),
+            connection: sseConnectedRef.current ? 'live' : 'local',
+            pendingChanges: false,
+          }));
+        }
+      } else {
+        setSyncStatus((prev) => ({
+          ...prev,
+          connection: typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error',
+          pendingChanges: hasPendingSync(),
+        }));
+      }
+    }, 500);
+
+    return () => window.clearTimeout(timer);
+  }, [state, pairingSession?.deviceId, applyRemoteStateSafely]);
+
+  // Layer 1: Real-time SSE stream (remote backend) + Layer 2: Multi-tab BroadcastChannel (local)
   useEffect(() => {
-    const handleOnline = () => {
+    const unsubRemote = subscribeToRemoteEvents({
+      onStateUpdated: (incomingRev) => {
+        if (incomingRev > revisionRef.current) {
+          void pullLatestFromServer(false);
+        }
+      },
+      onDeviceListChanged: () => {
+        void refreshDevicesList();
+      },
+      onDeviceRevoked: async () => {
+        await savePairingSession(null);
+        setPairingSession(null);
+        setLinkedDevices([]);
+        setSyncStatus((prev) => ({
+          ...prev,
+          connection: 'revoked',
+          linkedDevicesCount: 0,
+        }));
+      },
+      onConnectionChange: (connected) => {
+        sseConnectedRef.current = connected;
+        setSyncStatus((prev) => ({
+          ...prev,
+          connection: connected
+            ? 'live'
+            : typeof navigator !== 'undefined' && !navigator.onLine
+              ? 'offline'
+              : prev.connection === 'revoked'
+                ? 'revoked'
+                : 'local',
+        }));
+      },
+    });
+
+    const unsubLocalTabs = subscribeToLocalTabUpdates((remoteTabState) => {
+      applyRemoteStateSafely(remoteTabState);
+      void refreshDevicesList();
+    }, pairingSession?.deviceId);
+
+    return () => {
+      unsubRemote();
+      unsubLocalTabs();
+    };
+  }, [
+    pairingSession?.accountId,
+    pairingSession?.deviceId,
+    pullLatestFromServer,
+    refreshDevicesList,
+    applyRemoteStateSafely,
+  ]);
+
+  // Layer 3 & 4: Foreground / Focus / Android Resume / Online sync + 20s lightweight fallback check
+  useEffect(() => {
+    const syncOnResume = async () => {
       if (hasRemoteBackend() && hasPendingSync()) {
-        void pushRemoteState(state);
+        const flushed = await pushRemoteState(stateRef.current, revisionRef.current);
+        if (flushed.mergedState) {
+          applyRemoteStateSafely(flushed.mergedState, flushed.revision, flushed.syncedAt);
+          return;
+        }
+      }
+      await pullLatestFromServer(true);
+      await refreshDevicesList();
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncOnResume();
       }
     };
+    const handleFocus = () => {
+      void syncOnResume();
+    };
+    const handleOnline = () => {
+      void syncOnResume();
+    };
+    const handleOffline = () => {
+      setSyncStatus((prev) => ({ ...prev, connection: 'offline' }));
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
     window.addEventListener('online', handleOnline);
-    return () => window.removeEventListener('online', handleOnline);
-  }, [state]);
+    window.addEventListener('offline', handleOffline);
+    const unsubNativeResume = registerAppResumeHandler(() => {
+      void syncOnResume();
+    });
+
+    const fallbackPollId = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && hasRemoteBackend()) {
+        void pullLatestFromServer(true);
+      }
+    }, 20_000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      unsubNativeResume();
+      window.clearInterval(fallbackPollId);
+    };
+  }, [pullLatestFromServer, refreshDevicesList, applyRemoteStateSafely]);
 
   // Keep Android local notifications in sync with active medications
   useEffect(() => {
@@ -128,6 +417,11 @@ export default function App() {
   // Predictable Android hardware/gesture back button handling
   useEffect(() => {
     return registerAndroidBackHandler(() => {
+      if (pairingModalOpen) {
+        setPairingModalOpen(false);
+        setIncomingPairingCode(null);
+        return true;
+      }
       if (pinModalOpen) {
         setPinModalOpen(false);
         return true;
@@ -151,13 +445,16 @@ export default function App() {
       }
       return false;
     });
-  }, [pinModalOpen, medModalOpen, restockMed, viewMode, caregiverSection]);
+  }, [pairingModalOpen, pinModalOpen, medModalOpen, restockMed, viewMode, caregiverSection]);
 
-  // Clean up feedback timer on unmount
+  // Clean up timers on unmount
   useEffect(() => {
     return () => {
       if (feedbackTimerRef.current) {
         window.clearTimeout(feedbackTimerRef.current);
+      }
+      if (undoTimerRef.current) {
+        window.clearTimeout(undoTimerRef.current);
       }
     };
   }, []);
@@ -195,21 +492,63 @@ export default function App() {
     [state.medications, state.doseLogs, now]
   );
 
-  const showCaregiverFeedback = (message: string) => {
-    setCaregiverFeedback(message);
-    if (feedbackTimerRef.current) {
-      window.clearTimeout(feedbackTimerRef.current);
-    }
-    feedbackTimerRef.current = window.setTimeout(() => {
-      setCaregiverFeedback(null);
-    }, 4000);
-  };
-
   const handleRequestCaregiverMode = () => {
     if (state.profile.caregiverPin.trim().length > 0) {
       setPinModalOpen(true);
     } else {
       setViewMode('caregiver');
+    }
+  };
+
+  const handleGeneratePairingCode = async (targetRole: PairingRole) => {
+    const { challenge, creatorSession } = await createPairingCode({
+      targetRole,
+      creatorLabel: `Teléfono de ${state.profile.caregiverName}`,
+      creatorRole: 'caregiver',
+      initialState: state,
+    });
+    if (creatorSession) {
+      setPairingSession(creatorSession);
+    }
+    await refreshDevicesList();
+    return challenge;
+  };
+
+  const handleClaimPairingCode = async (code: string, deviceLabel: string) => {
+    const claimed = await claimPairingCode({
+      code,
+      deviceLabel,
+      fallbackState: state,
+    });
+
+    setPairingSession(claimed.session);
+    applyRemoteStateSafely(claimed.state, claimed.revision, claimed.updatedAt);
+    await refreshDevicesList();
+
+    // Clear ?vincular= query param cleanly from URL after pairing
+    if (typeof window !== 'undefined' && window.location.search.includes('vincular')) {
+      const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+      window.history.replaceState({}, '', cleanUrl);
+    }
+    setIncomingPairingCode(null);
+
+    if (claimed.session.role === 'patient') {
+      setViewMode('patient');
+      setPairingModalOpen(false);
+    } else {
+      setViewMode('caregiver');
+      showCaregiverFeedback('Dispositivo vinculado y sincronizado en vivo.');
+    }
+  };
+
+  const handleRevokeDevice = async (deviceId: string) => {
+    const ok = await revokeLinkedDevice(deviceId);
+    if (ok) {
+      if (pairingSession?.deviceId === deviceId) {
+        setPairingSession(null);
+      }
+      await refreshDevicesList();
+      showCaregiverFeedback('Acceso del dispositivo revocado correctamente.');
     }
   };
 
@@ -228,6 +567,12 @@ export default function App() {
         scheduleId,
         medicationName: med.name,
       });
+      if (undoTimerRef.current) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+      undoTimerRef.current = window.setTimeout(() => {
+        setLastUndoable(null);
+      }, 30_000);
     }
     if (
       activeReminderBanner &&
@@ -251,6 +596,13 @@ export default function App() {
         new Date()
       )
     );
+    if (
+      activeReminderBanner &&
+      activeReminderBanner.medicationId === medicationId &&
+      activeReminderBanner.scheduleId === scheduleId
+    ) {
+      setActiveReminderBanner(null);
+    }
   };
 
   const handleUndoDose = (medicationId: string, scheduleId: string) => {
@@ -260,6 +612,9 @@ export default function App() {
       lastUndoable.medicationId === medicationId &&
       lastUndoable.scheduleId === scheduleId
     ) {
+      if (undoTimerRef.current) {
+        window.clearTimeout(undoTimerRef.current);
+      }
       setLastUndoable(null);
     }
   };
@@ -334,7 +689,9 @@ export default function App() {
         ...prev,
         medications: [...prev.medications, newMed],
       }));
-      showCaregiverFeedback(`${input.name} se agregó al botiquín y a la vista de ${state.profile.patientName}.`);
+      showCaregiverFeedback(
+        `${input.name} se agregó al botiquín y a la vista de ${state.profile.patientName}.`
+      );
     }
   };
 
@@ -345,6 +702,12 @@ export default function App() {
       medications: prev.medications.filter((m) => m.id !== medicationId),
       doseLogs: prev.doseLogs.filter((l) => l.medicationId !== medicationId),
     }));
+    if (lastUndoable?.medicationId === medicationId) {
+      setLastUndoable(null);
+    }
+    if (activeReminderBanner?.medicationId === medicationId) {
+      setActiveReminderBanner(null);
+    }
     if (med) {
       showCaregiverFeedback(`${med.name} fue eliminado del pastillero.`);
     }
@@ -391,6 +754,12 @@ export default function App() {
               handleUndoDose(lastUndoable.medicationId, lastUndoable.scheduleId);
             }
           }}
+          onDismissUndo={() => {
+            if (undoTimerRef.current) {
+              window.clearTimeout(undoTimerRef.current);
+            }
+            setLastUndoable(null);
+          }}
           onDismissBanner={() => setActiveReminderBanner(null)}
           onSwitchToCaregiver={handleRequestCaregiverMode}
         />
@@ -406,8 +775,14 @@ export default function App() {
           overallAdherenceRate={adherenceStats.overallRate}
           activity={state.activity}
           reminderSettings={state.reminderSettings}
+          syncStatus={syncStatus}
           feedbackBanner={caregiverFeedback}
           onSwitchToPatient={() => setViewMode('patient')}
+          onOpenPairing={() => {
+            setIncomingPairingCode(null);
+            setPairingModalOpen(true);
+            void refreshDevicesList();
+          }}
           onAddMedication={() => {
             setEditingMed(null);
             setMedModalOpen(true);
@@ -450,6 +825,26 @@ export default function App() {
         expectedPin={state.profile.caregiverPin}
         onSuccess={() => setViewMode('caregiver')}
         onClose={() => setPinModalOpen(false)}
+      />
+
+      <PairingModal
+        open={pairingModalOpen}
+        initialTab={incomingPairingCode ? 'claim' : 'generate'}
+        initialCode={incomingPairingCode}
+        patientName={state.profile.patientName}
+        caregiverName={state.profile.caregiverName}
+        session={pairingSession}
+        devices={linkedDevices}
+        syncStatus={syncStatus}
+        hasRemoteBackend={hasRemoteBackend()}
+        onClose={() => {
+          setPairingModalOpen(false);
+          setIncomingPairingCode(null);
+        }}
+        onGenerateCode={handleGeneratePairingCode}
+        onClaimCode={handleClaimPairingCode}
+        onRevokeDevice={handleRevokeDevice}
+        onSyncNow={() => pullLatestFromServer(false)}
       />
     </>
   );

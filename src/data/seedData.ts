@@ -149,7 +149,7 @@ export function createSeedState(now: Date = new Date()): PillboxState {
       type: 'restock',
       medicationId: 'med-vitamina-d',
       medicationName: 'Vitamina D3 1000 UI',
-      detail: 'Reposición de +30 cápsulas (stock total: 28)',
+      detail: 'Reposición de +30 cápsulas (botiquín total: 28)',
       actor: 'caregiver',
     },
   ];

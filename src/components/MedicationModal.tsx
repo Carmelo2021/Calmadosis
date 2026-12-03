@@ -64,11 +64,15 @@ export function MedicationModal({
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (open) {
-      setForm(buildInitialForm(editingMedication));
-      setErrors({});
-    }
-  }, [open, editingMedication]);
+    if (!open) return;
+    setForm(buildInitialForm(editingMedication));
+    setErrors({});
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, editingMedication, onClose]);
 
   if (!open) return null;
 
@@ -143,7 +147,7 @@ export function MedicationModal({
             type="button"
             onClick={onClose}
             aria-label="Cerrar ventana"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -216,9 +220,13 @@ export function MedicationModal({
                     type="number"
                     min={1}
                     max={20}
-                    value={form.unitsPerDose}
+                    value={Number.isNaN(form.unitsPerDose) ? '' : form.unitsPerDose}
                     onChange={(e) =>
-                      setForm({ ...form, unitsPerDose: Number.parseInt(e.target.value, 10) || 0 })
+                      setForm({
+                        ...form,
+                        unitsPerDose:
+                          e.target.value === '' ? Number.NaN : Number.parseInt(e.target.value, 10),
+                      })
                     }
                     className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-sm tabular-nums text-slate-900"
                   />
@@ -381,9 +389,12 @@ export function MedicationModal({
                 type="number"
                 min={0}
                 max={999}
-                value={form.stock}
+                value={Number.isNaN(form.stock) ? '' : form.stock}
                 onChange={(e) =>
-                  setForm({ ...form, stock: Number.parseInt(e.target.value, 10) })
+                  setForm({
+                    ...form,
+                    stock: e.target.value === '' ? Number.NaN : Number.parseInt(e.target.value, 10),
+                  })
                 }
                 className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm tabular-nums text-slate-900"
               />

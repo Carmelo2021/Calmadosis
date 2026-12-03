@@ -138,3 +138,24 @@ export function registerAndroidBackHandler(onBack: () => boolean): () => void {
     handle?.remove().catch(() => {});
   };
 }
+
+/**
+ * Fires whenever the native Android app returns to the foreground so caregiver
+ * and patient views immediately pull fresh state after background/Doze periods.
+ */
+export function registerAppResumeHandler(onResume: () => void): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+
+  let handle: { remove: () => Promise<void> } | null = null;
+  CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+    if (isActive) {
+      onResume();
+    }
+  }).then((listener) => {
+    handle = listener;
+  });
+
+  return () => {
+    handle?.remove().catch(() => {});
+  };
+}

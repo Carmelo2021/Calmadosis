@@ -154,7 +154,133 @@ export function CaregiverStock({
           )}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <>
+          {/* Mobile Card List (avoids awkward horizontal table scrolling on phones) */}
+          <div className="space-y-3 md:hidden">
+            {filtered.map(({ med, projection }) => {
+              const healthLabel =
+                projection.health === 'critical'
+                  ? 'Crítico'
+                  : projection.health === 'low'
+                    ? 'Botiquín bajo'
+                    : 'Suficiente';
+              const healthClass =
+                projection.health === 'critical'
+                  ? 'text-rose-700'
+                  : projection.health === 'low'
+                    ? 'text-amber-700'
+                    : 'text-emerald-700';
+              const isConfirmingDelete = confirmDeleteId === med.id;
+
+              return (
+                <article
+                  key={med.id}
+                  data-testid={`stock-card-${med.id}`}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <PillVisual shape={med.shape} color={med.color} size="sm" />
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900">
+                          {med.name}{' '}
+                          {med.strength && (
+                            <span className="font-normal text-slate-500">{med.strength}</span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-600">
+                          {med.dosageLabel} ·{' '}
+                          <span className="font-mono tabular-nums">
+                            {projection.dailyConsumption}/día
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="font-mono text-sm font-semibold tabular-nums text-slate-900">
+                        {med.stock} {med.unitName}
+                      </p>
+                      <p className={`text-xs font-semibold ${healthClass}`}>{healthLabel}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                    <div className="flex flex-wrap gap-x-3 gap-y-1">
+                      {med.schedules.map((slot) => (
+                        <span key={slot.id} className="font-mono font-medium tabular-nums text-slate-800">
+                          {slot.time}
+                        </span>
+                      ))}
+                    </div>
+                    <span className="font-mono tabular-nums text-slate-700">
+                      {Number.isFinite(projection.daysRemaining)
+                        ? `${projection.daysRemaining} ${
+                            projection.daysRemaining === 1 ? 'día' : 'días'
+                          }`
+                        : '—'}
+                    </span>
+                  </div>
+
+                  {med.caregiverNotes && (
+                    <p className="text-xs text-slate-600">{med.caregiverNotes}</p>
+                  )}
+
+                  {isConfirmingDelete ? (
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteMedication(med.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="min-h-[44px] rounded-xl bg-rose-700 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-800 cursor-pointer"
+                      >
+                        Eliminar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="min-h-[44px] rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => onOpenRestock(med)}
+                        aria-label={`Reponer botiquín de ${med.name}`}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-sm font-semibold text-teal-900 hover:bg-teal-100 cursor-pointer"
+                      >
+                        <PackagePlus className="h-4 w-4" aria-hidden="true" />
+                        <span>Reponer</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onEditMedication(med)}
+                        aria-label={`Editar ${med.name}`}
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Pencil className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(med.id)}
+                        aria-label={`Eliminar ${med.name}`}
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+
+          {/* Desktop Inventory Table */}
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white md:block">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
@@ -316,6 +442,7 @@ export function CaregiverStock({
             </table>
           </div>
         </div>
+        </>
       )}
     </div>
   );

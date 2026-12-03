@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "server": "tsx server/index.ts",
-    "test": "node --test --import tsx src/utils/pillboxEngine.test.ts",
+    "test": "node --test --import tsx src/utils/pillboxEngine.test.ts src/utils/pairingUtils.test.ts",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "cap:sync": "npm run build && npx cap sync android",

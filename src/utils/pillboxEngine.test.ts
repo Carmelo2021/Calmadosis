@@ -7,6 +7,7 @@ import {
   computeAdherenceStats,
   computeSmartAlerts,
   getFocalDose,
+  markDoseSkipped,
   markDoseTaken,
   restockMedication,
   snoozeDose,
@@ -219,4 +220,32 @@ test('validateMedicationForm rejects invalid inputs and accepts complete inputs'
     caregiverNotes: '',
   });
   assert.equal(valid.valid, true);
+});
+
+test('undo, snooze, and skip never create phantom stock when dose was taken at 0 stock', () => {
+  const zeroStockState: PillboxState = {
+    ...baseState,
+    medications: [{ ...sampleMeds[0], stock: 0 }],
+  };
+
+  const afterTake = markDoseTaken(zeroStockState, 'med-1', 's1', '2026-11-28', 'patient');
+  assert.equal(afterTake.medications[0].stock, 0);
+  assert.equal(afterTake.doseLogs[0].deductedUnits, 0);
+
+  const afterUndo = undoDoseAction(afterTake, 'med-1', 's1', '2026-11-28');
+  assert.equal(afterUndo.medications[0].stock, 0);
+
+  const afterSnooze = snoozeDose(afterTake, 'med-1', 's1', '2026-11-28', 9 * 60, 15);
+  assert.equal(afterSnooze.medications[0].stock, 0);
+
+  const afterSkip = markDoseSkipped(afterTake, 'med-1', 's1', '2026-11-28');
+  assert.equal(afterSkip.medications[0].stock, 0);
+});
+
+test('upcoming reminder copy keeps eyebrow clean without duplicating clock time', () => {
+  const schedule = buildDailySchedule(sampleMeds, [], '2026-11-28', 8 * 60, baseSettings);
+  const upcomingItem = schedule.find((i) => i.slot.id === 's2b')!;
+  const warmCopy = buildFriendlyReminderCopy(upcomingItem, 'warm', 'Elena');
+  assert.equal(warmCopy.eyebrow, 'Próxima toma');
+  assert.equal(warmCopy.eyebrow.includes('21:00'), false);
 });
