@@ -146,3 +146,15 @@
 
 **Asistente:**
 - Se verificó `git status` (asegurando que `.env` sigue excluido por `.gitignore`) y se registraron en un commit en `feat/avances-app` todas las mejoras de accesibilidad móvil para el paciente, la vinculación segura paciente–cuidador, la sincronización en vivo con MongoDB Atlas, las pruebas y `chat.md`.
+
+---
+
+## 10. Generación y sincronización de la aplicación Android + Push (`17:04`)
+
+**Usuario:**
+> actualiza la aplicación android y haz el push
+
+**Asistente:**
+- Se reemplazó `capacitor.config.ts` por `capacitor.config.json` para compatibilidad nativa con TypeScript 7 y `@capacitor/cli` v7.
+- Se generó el proyecto nativo Android con `npx cap add android`, se agregaron permisos de notificaciones/alarmas/vibración (`POST_NOTIFICATIONS`, `VIBRATE`, `SCHEDULE_EXACT_ALARM`, `RECEIVE_BOOT_COMPLETED`) en `android/app/src/main/AndroidManifest.xml`, y se sincronizaron el build web (`dist/`) y los 4 plugins nativos (`@capacitor/app`, `@capacitor/haptics`, `@capacitor/local-notifications`, `@capacitor/preferences`) con `npm run cap:sync`.
+- Se guardaron los cambios en un nuevo commit en `feat/avances-app` y se intentó subir la rama a GitHub (`git push origin feat/avances-app`).
