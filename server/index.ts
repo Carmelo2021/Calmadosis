@@ -24,7 +24,7 @@ const CLAIM_RATE_WINDOW_MS = 10 * 60 * 1000;
 
 const allowedOrigins = (
   process.env.CORS_ORIGINS ??
-  'http://localhost:3000,http://localhost:3001,http://localhost:4500,http://127.0.0.1:3000,http://127.0.0.1:4500,http://localhost,capacitor://localhost,https://localhost'
+  'https://calmadosis.onrender.com,http://localhost:3000,http://localhost:3001,http://localhost:4500,http://127.0.0.1:3000,http://127.0.0.1:4500,http://localhost,capacitor://localhost,https://localhost'
 )
   .split(',')
   .map((o) => o.trim())
