@@ -16,7 +16,7 @@ import type { PairingRole, PillboxState } from '../src/types/pillbox';
 import { createSeedState } from '../src/data/seedData';
 
 const app = express();
-const PORT = Number(process.env.PORT ?? 4000);
+const PORT = Number(process.env.PORT) || 4000;
 const DEFAULT_ACCOUNT_ID = 'default-family';
 const PAIRING_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_CLAIM_ATTEMPTS_PER_IP = 10;
@@ -24,16 +24,33 @@ const CLAIM_RATE_WINDOW_MS = 10 * 60 * 1000;
 
 const allowedOrigins = (
   process.env.CORS_ORIGINS ??
-  'http://localhost:3000,http://localhost:3001,http://localhost,capacitor://localhost,https://localhost'
+  'http://localhost:3000,http://localhost:3001,http://localhost:4500,http://127.0.0.1:3000,http://127.0.0.1:4500,http://localhost,capacitor://localhost,https://localhost'
 )
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean);
 
+function isOriginAllowed(origin: string): boolean {
+  if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+    return true;
+  }
+  try {
+    const { hostname } = new URL(origin);
+    const host = hostname.toLowerCase();
+    return allowedOrigins.some((entry) => {
+      if (!entry.startsWith('.')) return false;
+      const suffix = entry.toLowerCase();
+      return host === suffix.slice(1) || host.endsWith(suffix);
+    });
+  } catch {
+    return false;
+  }
+}
+
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin) || allowedOrigins.includes('*')) {
+      if (!origin || isOriginAllowed(origin)) {
         callback(null, true);
       } else {
         callback(new Error(`Origen no permitido por CORS: ${origin}`));
