@@ -317,3 +317,29 @@
 **Asistente:**
 - Ampliados los iconos y pastillas visuales para el adulto mayor en `PillVisual.tsx` (nuevo tamaño `xl` de `96–112 px`, `md` de `56 px`, contornos gruesos de mayor contraste) y `PatientView.tsx` (botones principales, lista diaria, avisos y barra `Deshacer` con iconos `24–32 px` y `strokeWidth` reforzado).
 - Sincronizado el proyecto Android (`npm run cap:sync`), verificado (`lint`, `21/21` tests, `build`), commiteado en `main` e intentado el `push`.
+
+---
+
+## 20. Compilación de APK, nombre Margarita y audio/voz cálida (`2026-12-07 13:27` – `13:35`)
+
+**Usuario:**
+> no haz generado la apk  
+> el nombre de la paciente se Margarita, genera el audio mucho mas ameno, calido y suave
+
+**Asistente:**
+- Configurado `android/local.properties` (ignorado por Git) apuntando al SDK Android 35/36 y compilado el APK `android/app/build/outputs/apk/debug/app-debug.apk` (`5.5 MB`) usando Gradle + JDK de Android Studio (`/opt/android-studio/jbr`).
+- Actualizado el nombre por defecto de la paciente a **Margarita** en `src/data/seedData.ts` (con migración automática de `Elena → Margarita`), `server/models.ts` y `src/components/CaregiverHistory.tsx`.
+- Renovado el audio en Web (`src/utils/sound.ts`: arpegio cálido tipo arpa Fmaj9 con filtro pasa-bajos), Android (`android/app/src/main/res/raw/calma_chime.wav` 44.1 kHz 16-bit en canales de notificación y `capacitor.config.json`) y voz hablada (`src/services/nativeBridge.ts` y `src/components/PatientView.tsx`: selección automática de voz natural en español, ritmo pausado, horas en lenguaje natural y guion cálido).
+
+---
+
+## 21. Modelo completo de datos en MongoDB Atlas (`db:init`) + Android + Commit (`2026-12-07 13:36` – `14:02`)
+
+**Usuario:**
+> en la base de datos construye el modelo de datos de medicamentos, horarios, y etc  
+> actualiza la app android, commit y push
+
+**Asistente:**
+- Ampliado `server/models.ts` con las colecciones normalizadas `MedicationScheduleModel` (`medicationschedules`), `RefillOrderModel` (`refillorders`) y `EscalationAlertModel` (`escalationalerts`), sincronizadas en `server/index.ts`.
+- Creado `server/initDb.ts` (`npm run db:init`) y ejecutado contra MongoDB Atlas (`BD: calmadosis`), materializando las **11 colecciones** con todos sus índices compuestos, únicos y TTL y migrando el perfil inicial a **Margarita**.
+- Sincronizado Android (`npm run cap:sync`), recompilado `app-debug.apk`, creado el commit en `main` e intentado el `push`.

@@ -113,7 +113,7 @@ export function CaregiverHistory({
     }
     setPinError('');
     onUpdateProfile({
-      patientName: patientName.trim() || 'Elena',
+      patientName: patientName.trim() || 'Margarita',
       caregiverName: caregiverName.trim() || 'Sofía',
       caregiverPin: cleanedPin,
     });

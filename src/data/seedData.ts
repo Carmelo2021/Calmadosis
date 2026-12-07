@@ -140,7 +140,7 @@ export function createSeedState(now: Date = new Date()): PillboxState {
       type: 'taken',
       medicationId: 'med-atorvastatina',
       medicationName: 'Atorvastatina 20 mg',
-      detail: 'Confirmada por Elena (toma de las 22:30)',
+      detail: 'Confirmada por Margarita (toma de las 22:30)',
       actor: 'patient',
     },
     {
@@ -166,7 +166,7 @@ export function createSeedState(now: Date = new Date()): PillboxState {
       preReminderMinutes: 25,
     },
     profile: {
-      patientName: 'Elena',
+      patientName: 'Margarita',
       caregiverName: 'Sofía',
       caregiverPin: '',
     },
@@ -181,12 +181,16 @@ export function loadPillboxState(): PillboxState {
     if (!parsed || !Array.isArray(parsed.medications) || !parsed.reminderSettings || !parsed.profile) {
       return createSeedState();
     }
+    const migratedProfile =
+      parsed.profile.patientName === 'Elena'
+        ? { ...parsed.profile, patientName: 'Margarita' }
+        : parsed.profile;
     return {
       medications: parsed.medications,
       doseLogs: Array.isArray(parsed.doseLogs) ? parsed.doseLogs : [],
       activity: Array.isArray(parsed.activity) ? parsed.activity : [],
       reminderSettings: parsed.reminderSettings,
-      profile: parsed.profile,
+      profile: migratedProfile,
     };
   } catch {
     return createSeedState();

@@ -52,6 +52,98 @@ const medicationSchema = new Schema(
 );
 
 medicationSchema.index({ accountId: 1, clientId: 1 }, { unique: true });
+medicationSchema.index({ accountId: 1, active: 1, expirationDate: 1 });
+
+// Normalized schedule slots collection for fast server-side reminder queries by time-of-day
+const medicationScheduleSchema = new Schema(
+  {
+    accountId: { type: String, required: true, index: true },
+    medicationId: { type: String, required: true, index: true },
+    scheduleId: { type: String, required: true },
+    medicationName: { type: String, required: true, trim: true },
+    dosageLabel: { type: String, required: true, trim: true },
+    time: { type: String, required: true, match: /^([01]\d|2[0-3]):[0-5]\d$/ },
+    minutesFromMidnight: { type: Number, required: true, min: 0, max: 1439 },
+    bucket: {
+      type: String,
+      enum: ['morning', 'midday', 'afternoon', 'night'],
+      required: true,
+    },
+    cue: { type: String, default: '' },
+    frequencyType: {
+      type: String,
+      enum: ['daily', 'specific_days', 'every_n_days', 'interval', 'prn'],
+      default: 'daily',
+    },
+    daysOfWeek: { type: [Number], default: undefined },
+    intervalDays: { type: Number, default: undefined },
+    startDateKey: { type: String, default: undefined },
+    active: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+medicationScheduleSchema.index(
+  { accountId: 1, medicationId: 1, scheduleId: 1 },
+  { unique: true }
+);
+medicationScheduleSchema.index({ accountId: 1, active: 1, minutesFromMidnight: 1 });
+
+const refillOrderSchema = new Schema(
+  {
+    accountId: { type: String, required: true, index: true },
+    orderId: { type: String, required: true },
+    medicationId: { type: String, required: true, index: true },
+    medicationName: { type: String, required: true, trim: true },
+    unitName: { type: String, default: 'pastillas', trim: true },
+    requestedUnits: { type: Number, required: true, min: 1 },
+    receivedUnits: { type: Number, default: 0, min: 0 },
+    status: {
+      type: String,
+      enum: ['pending', 'ordered', 'received', 'cancelled'],
+      default: 'pending',
+    },
+    pharmacyName: { type: String, default: '', trim: true },
+    expirationDate: { type: String, default: undefined },
+    batchNumber: { type: String, default: undefined },
+    orderedAt: { type: String, default: null },
+    receivedAt: { type: String, default: null },
+    notes: { type: String, default: '' },
+  },
+  { timestamps: true }
+);
+
+refillOrderSchema.index({ accountId: 1, orderId: 1 }, { unique: true });
+refillOrderSchema.index({ accountId: 1, status: 1, createdAt: -1 });
+
+const escalationAlertSchema = new Schema(
+  {
+    accountId: { type: String, required: true, index: true },
+    alertKey: { type: String, required: true },
+    category: {
+      type: String,
+      enum: ['overdue', 'alarm_dismissed', 'stock', 'expiry', 'interaction'],
+      required: true,
+    },
+    severity: { type: String, enum: ['critical', 'warning', 'info'], required: true },
+    medicationId: { type: String, required: true },
+    scheduleId: { type: String, default: null },
+    title: { type: String, required: true },
+    description: { type: String, required: true },
+    escalatedToObservers: { type: Boolean, default: false },
+    status: {
+      type: String,
+      enum: ['open', 'acknowledged', 'resolved'],
+      default: 'open',
+    },
+    triggeredAt: { type: String, required: true },
+    resolvedAt: { type: String, default: null },
+  },
+  { timestamps: true }
+);
+
+escalationAlertSchema.index({ accountId: 1, alertKey: 1 }, { unique: true });
+escalationAlertSchema.index({ accountId: 1, status: 1, severity: 1 });
 
 const doseLogSchema = new Schema(
   {
@@ -111,7 +203,7 @@ const pillboxAccountSchema = new Schema(
     accountId: { type: String, required: true, unique: true, index: true },
     revision: { type: Number, default: 1, min: 1 },
     profile: {
-      patientName: { type: String, default: 'Elena' },
+      patientName: { type: String, default: 'Margarita' },
       caregiverName: { type: String, default: 'Sofía' },
       caregiverPin: { type: String, default: '' },
     },
@@ -202,6 +294,9 @@ const deviceTokenSchema = new Schema(
 deviceTokenSchema.index({ accountId: 1, token: 1 }, { unique: true });
 
 export type MedicationDoc = InferSchemaType<typeof medicationSchema>;
+export type MedicationScheduleDoc = InferSchemaType<typeof medicationScheduleSchema>;
+export type RefillOrderDoc = InferSchemaType<typeof refillOrderSchema>;
+export type EscalationAlertDoc = InferSchemaType<typeof escalationAlertSchema>;
 export type DoseLogDoc = InferSchemaType<typeof doseLogSchema>;
 export type ActivityEventDoc = InferSchemaType<typeof activityEventSchema>;
 export type PillboxAccountDoc = InferSchemaType<typeof pillboxAccountSchema>;
@@ -212,6 +307,13 @@ export type DeviceTokenDoc = InferSchemaType<typeof deviceTokenSchema>;
 
 export const MedicationModel =
   mongoose.models.Medication || mongoose.model('Medication', medicationSchema);
+export const MedicationScheduleModel =
+  mongoose.models.MedicationSchedule ||
+  mongoose.model('MedicationSchedule', medicationScheduleSchema);
+export const RefillOrderModel =
+  mongoose.models.RefillOrder || mongoose.model('RefillOrder', refillOrderSchema);
+export const EscalationAlertModel =
+  mongoose.models.EscalationAlert || mongoose.model('EscalationAlert', escalationAlertSchema);
 export const DoseLogModel =
   mongoose.models.DoseLog || mongoose.model('DoseLog', doseLogSchema);
 export const ActivityEventModel =

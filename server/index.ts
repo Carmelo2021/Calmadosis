@@ -7,11 +7,14 @@ import {
   ActivityEventModel,
   DeviceTokenModel,
   DoseLogModel,
+  EscalationAlertModel,
   LinkedDeviceModel,
   MedicationModel,
+  MedicationScheduleModel,
   PairingCodeModel,
   PairingRequestModel,
   PillboxAccountModel,
+  RefillOrderModel,
 } from './models';
 import type {
   DevicePlatform,
@@ -21,6 +24,7 @@ import type {
 } from '../src/types/pillbox';
 import { createSeedState } from '../src/data/seedData';
 import { getDefaultDeviceLabel, isValidPairingRole } from '../src/utils/pairingUtils';
+import { getDayBucket, parseTimeToMinutes } from '../src/utils/pillboxEngine';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -290,6 +294,56 @@ async function persistFullState(
       }))
     );
   }
+
+  // Sync normalized medication schedules collection for fast server-side alarm queries
+  const scheduleOps = body.medications.flatMap((m) =>
+    (m.schedules ?? []).map((slot) => {
+      const minutesFromMidnight = parseTimeToMinutes(slot.time);
+      return {
+        updateOne: {
+          filter: { accountId, medicationId: m.id, scheduleId: slot.id },
+          update: {
+            $set: {
+              accountId,
+              medicationId: m.id,
+              scheduleId: slot.id,
+              medicationName: m.name,
+              dosageLabel: m.dosageLabel,
+              time: slot.time,
+              minutesFromMidnight,
+              bucket: getDayBucket(minutesFromMidnight),
+              cue: slot.cue ?? '',
+              frequencyType: m.frequencyType ?? 'daily',
+              daysOfWeek: m.daysOfWeek,
+              intervalDays: m.intervalDays,
+              startDateKey: m.startDateKey,
+              active: m.active,
+            },
+          },
+          upsert: true,
+        },
+      };
+    })
+  );
+  const validScheduleKeys = new Set(
+    body.medications.flatMap((m) => (m.schedules ?? []).map((s) => `${m.id}::${s.id}`))
+  );
+  const existingSchedules = await MedicationScheduleModel.find({ accountId })
+    .select({ medicationId: 1, scheduleId: 1 })
+    .lean<Array<{ _id: unknown; medicationId: string; scheduleId: string }>>();
+  const staleScheduleIds = existingSchedules
+    .filter((s) => !validScheduleKeys.has(`${s.medicationId}::${s.scheduleId}`))
+    .map((s) => s._id);
+  if (staleScheduleIds.length > 0) {
+    await MedicationScheduleModel.deleteMany({ _id: { $in: staleScheduleIds } });
+  }
+  if (scheduleOps.length > 0) {
+    await MedicationScheduleModel.bulkWrite(scheduleOps);
+  }
+
+  // Keep RefillOrderModel & EscalationAlertModel referenced cleanly for API extensions
+  void RefillOrderModel;
+  void EscalationAlertModel;
 
   // Sync dose logs (idempotent by accountId + dateKey + medicationId + scheduleId)
   const incomingLogIds = (body.doseLogs ?? []).map((l) => l.id);

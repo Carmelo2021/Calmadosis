@@ -4,6 +4,7 @@ import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type { Medication, ReminderSettings } from '../types/pillbox';
 import { getDateKey, isMedicationScheduledOnDate } from '../utils/pillboxEngine';
+import { playFriendlyChime } from '../utils/sound';
 
 export function isAndroidNative(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -25,17 +26,90 @@ export async function triggerGentleHaptic(): Promise<void> {
 }
 
 /**
- * Reads a friendly medication instruction aloud in Spanish for low-vision / elderly users.
+ * Selects the warmest, most natural Spanish voice available on the device.
  */
-export function speakFriendlyText(text: string): void {
+function pickWarmSpanishVoice(): SpeechSynthesisVoice | null {
+  try {
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices || voices.length === 0) return null;
+    const spanish = voices.filter((v) => v.lang.toLowerCase().startsWith('es'));
+    if (spanish.length === 0) return null;
+
+    const preferredPatterns = [
+      /natural|neural|google español|google spanish/i,
+      /paulina|monica|mónica|sabina|helena|lucia|lucía|sofia|sofía|paloma|dalia|salome|salomé|ximena/i,
+      /es-419|es-co|es-mx|es-us|es-es/i,
+    ];
+    for (const pattern of preferredPatterns) {
+      const match = spanish.find(
+        (v) => pattern.test(v.name) || pattern.test(v.lang)
+      );
+      if (match) return match;
+    }
+    return spanish[0];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Converts "08:30" or "21:00" into warm, natural spoken Spanish
+ * (e.g. "ocho y media de la mañana", "nueve de la noche").
+ */
+export function formatTimeForSpeech(time24: string): string {
+  const [hStr, mStr] = time24.split(':');
+  const h24 = Number.parseInt(hStr ?? '8', 10);
+  const m = Number.parseInt(mStr ?? '0', 10);
+  if (Number.isNaN(h24) || Number.isNaN(m)) return time24;
+
+  const period =
+    h24 < 6
+      ? 'de la madrugada'
+      : h24 < 12
+        ? 'de la mañana'
+        : h24 < 19
+          ? 'de la tarde'
+          : 'de la noche';
+
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  const hourWord = h12 === 1 ? 'la una' : `las ${h12}`;
+
+  if (m === 0) return `${hourWord} en punto ${period}`;
+  if (m === 15) return `${hourWord} y cuarto ${period}`;
+  if (m === 30) return `${hourWord} y media ${period}`;
+  return `${hourWord} y ${m} ${period}`;
+}
+
+/**
+ * Reads a warm, calm, friendly medication instruction aloud in Spanish for seniors,
+ * preceded by a soft chime so the voice enters smoothly without startling.
+ */
+export function speakFriendlyText(text: string, playIntroChime = true): void {
   try {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'es-ES';
-    utterance.rate = 0.92; // Slightly slower and clearer for older adults
-    utterance.pitch = 1.0;
-    window.speechSynthesis.speak(utterance);
+
+    const speakNow = () => {
+      const utterance = new SpeechSynthesisUtterance(text);
+      const voice = pickWarmSpanishVoice();
+      if (voice) {
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+      } else {
+        utterance.lang = 'es-419';
+      }
+      utterance.rate = 0.87; // Calm, unhurried, clear cadence
+      utterance.pitch = 1.03; // Slightly warm, approachable inflection
+      utterance.volume = 0.95;
+      window.speechSynthesis.speak(utterance);
+    };
+
+    if (playIntroChime) {
+      playFriendlyChime();
+      window.setTimeout(speakNow, 480);
+    } else {
+      speakNow();
+    }
   } catch {
     // Ignore speech synthesis errors
   }
@@ -113,17 +187,18 @@ export async function scheduleDailyDoseNotifications(
         importance: 4,
         visibility: 1,
         vibration: true,
+        sound: 'calma_chime.wav',
       });
 
       await LocalNotifications.createChannel({
         id: 'calmadosis_critical',
         name: 'Alertas críticas de medicación',
         description:
-          'Recordatorios prioritarios que insisten hasta confirmar la toma (pueden saltar No Molestar en Android)',
+          'Recordatorios prioritarios y cálidos que insisten hasta confirmar la toma',
         importance: 5,
         visibility: 1,
         vibration: true,
-        sound: 'beep.wav',
+        sound: 'calma_chime.wav',
       });
     }
 

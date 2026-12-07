@@ -10,7 +10,7 @@ import {
   getFocalDose,
   getPatientGreeting,
 } from '../utils/pillboxEngine';
-import { speakFriendlyText } from '../services/nativeBridge';
+import { formatTimeForSpeech, speakFriendlyText } from '../services/nativeBridge';
 import { PillVisual } from './PillVisual';
 
 interface PatientViewProps {
@@ -113,16 +113,25 @@ export function PatientView({
 
   const handleSpeakFocal = () => {
     if (!focalDose || !focalCopy) return;
-    const parts = [
-      `${profile.patientName},`,
-      focalCopy.eyebrow,
-      `a las ${focalDose.slot.time}.`,
-      `${focalDose.medication.name},`,
-      focalDose.medication.dosageLabel,
-      focalDose.slot.cue ? `${focalDose.slot.cue}.` : '',
-      focalCopy.helper,
-    ].filter(Boolean);
-    speakFriendlyText(parts.join(' '));
+    const name = profile.patientName.trim() || 'Margarita';
+    const spokenTime = formatTimeForSpeech(focalDose.slot.time);
+    const cueClause = focalDose.slot.cue ? `, ${focalDose.slot.cue.toLowerCase()}` : '';
+
+    let script: string;
+    if (focalDose.status === 'due') {
+      script = `Hola ${name}. Con mucha calma, ya es momento de tu ${focalDose.medication.name}, de ${spokenTime}. Toca ${focalDose.medication.dosageLabel}${cueClause}. Tómala con un vaso de agua y cuando termines, solo toca el botón verde.`;
+    } else if (focalDose.status === 'overdue') {
+      script = `Hola ${name}, sin prisas. Todavía tienes pendiente tu ${focalDose.medication.name}, programada para ${spokenTime}. Toca ${focalDose.medication.dosageLabel}${cueClause}. Puedes tomarla tranquilamente ahora.`;
+    } else if (focalDose.status === 'snoozed') {
+      const resumeSpoken = focalDose.snoozedUntilLabel
+        ? formatTimeForSpeech(focalDose.snoozedUntilLabel)
+        : spokenTime;
+      script = `Hola ${name}. Tu ${focalDose.medication.name} está pausada un ratito. Te volveré a avisar con suavidad a ${resumeSpoken}. Si ya la tomaste, puedes confirmarla ahora.`;
+    } else {
+      script = `Hola ${name}. Tu próxima medicina será ${focalDose.medication.name}, a ${spokenTime}. Toca ${focalDose.medication.dosageLabel}${cueClause}. Aún falta un poco, descansa tranquila que yo te aviso.`;
+    }
+
+    speakFriendlyText(script, reminderSettings.soundEnabled);
   };
 
   return (
