@@ -1,8 +1,8 @@
 # Historial de Conversación — CalmaDosis
 
-> **Conversación:** Diagnóstico, Usabilidad Senior, Vinculación Segura y Conexión a MongoDB Atlas  
-> **Fecha:** 2026-12-03  
-> **Rama activa:** `feat/avances-app`  
+> **Conversación:** Diagnóstico, Usabilidad Senior, Vinculación Segura, Deploy en Render y Arquitectura Paciente–Cuidador  
+> **Fechas:** 2026-12-03 – 2026-12-07  
+> **Rama activa:** `main` (sincronizada con `origin/main` en `ac606d5`)  
 > **Nota de seguridad:** No se almacenan contraseñas, tokens ni URIs privadas en este archivo.
 
 ---
@@ -158,3 +158,114 @@
 - Se reemplazó `capacitor.config.ts` por `capacitor.config.json` para compatibilidad nativa con TypeScript 7 y `@capacitor/cli` v7.
 - Se generó el proyecto nativo Android con `npx cap add android`, se agregaron permisos de notificaciones/alarmas/vibración (`POST_NOTIFICATIONS`, `VIBRATE`, `SCHEDULE_EXACT_ALARM`, `RECEIVE_BOOT_COMPLETED`) en `android/app/src/main/AndroidManifest.xml`, y se sincronizaron el build web (`dist/`) y los 4 plugins nativos (`@capacitor/app`, `@capacitor/haptics`, `@capacitor/local-notifications`, `@capacitor/preferences`) con `npm run cap:sync`.
 - Se guardaron los cambios en un nuevo commit en `feat/avances-app` y se intentó subir la rama a GitHub (`git push origin feat/avances-app`).
+
+---
+
+## 11. Revisión de puertos, CORS y `vite.config.ts` (`2026-12-04 15:19`)
+
+**Usuario:**
+> commit y push, revisa compatibilidad de puertos y cambiso en el vite.config
+
+**Asistente:**
+- Se auditaron los puertos y hosts en `vite.config.ts`, `package.json`, `server/index.ts`, `.env.example` y `.env`:
+  - Se eliminó el host residual `'nexo-ovas.onrender.com'` de `RENDER_ALLOWED_HOSTS` en `vite.config.ts`, conservando `'.onrender.com'`, `'localhost'` y `'127.0.0.1'`.
+  - Se configuró el puerto de Vite como `Number(process.env.VITE_PORT || process.env.PORT) || 4500` para mantener compatibilidad con Render (`$PORT`), evitar choques con Express (`4000`) y `npm run dev` (`3000`), y permitir override vía `VITE_PORT`.
+  - Se actualizó `server/index.ts` (y `.env.example` / `.env`) para usar `Number(process.env.PORT) || 4000`, incluir `http://localhost:4500`, `http://127.0.0.1:4500` y `http://127.0.0.1:3000` en `CORS_ORIGINS`, y soportar sufijos de dominio `.dominio.com` en la validación CORS.
+- Verificación: `npm run lint` OK, `npm test` `14/14` pasando, `npm run build` OK.
+- Commit creado: `bdf3685` (`chore(config): configure Render hosts, preview port 4500, and CORS compatibility`) en `feat/avances-app`.
+
+---
+
+## 12. Fix de deploy en Render: host `calmadosis.onrender.com` bloqueado (`2026-12-04 16:50`)
+
+**Usuario:**
+> tengo un error en render.com cuando hago el deploy, corrigel y luego has el push  
+> Blocked request. This host ("calmadosis.onrender.com") is not allowed.  
+> To allow this host, add "calmadosis.onrender.com" to `server.allowedHosts` in vite.config.js.
+
+**Asistente:**
+- Se confirmó que Render estaba ejecutando Vite dev server sobre un commit previo sin `allowedHosts` publicado aún.
+- En `vite.config.ts`: se agregó explícitamente `'calmadosis.onrender.com'` a `RENDER_ALLOWED_HOSTS` (aplicado en `server.allowedHosts` y `preview.allowedHosts`) y se reemplazó `__dirname` por `path.dirname(fileURLToPath(import.meta.url))` eliminando el warning de ESM en Vite 8.
+- En `server/index.ts`, `.env.example` y `.env`: se añadió `https://calmadosis.onrender.com` a `CORS_ORIGINS`.
+- Verificación: `npm run lint` OK, `npm test` `14/14` pasando, `npm run build` OK sin warnings.
+- Commit creado: `ac606d5` (`fix(render): allow calmadosis.onrender.com in Vite hosts and CORS`).
+
+---
+
+## 13. Fusión de `feat/avances-app` en `main` (`2026-12-04 16:53` – `16:56`)
+
+**Usuario:**
+> haz commit y push  
+> haz el push en la rama main
+
+**Asistente:**
+- Se cambió a la rama `main` y se aplicó `git merge --ff-only feat/avances-app`, actualizando `main` limpiamente hasta `ac606d5`.
+- Como el entorno no tenía credenciales HTTPS guardadas en Git para GitHub, se indicó al usuario ejecutar `git push origin main` desde su terminal o Source Control del editor.
+- *(Confirmado posteriormente: `main` ya se encuentra sincronizada con `origin/main` en `ac606d5`.)*
+
+---
+
+## 14. Benchmarking de proyectos similares: control del cuidador, recordatorios y verificación de ingesta (`2026-12-07 06:11`)
+
+**Usuario:**
+> busca proyectos similares y hazme una lista con las funcionalidades relacionadas al control del cuidador sobre la información del paciente, la gestión de los recordatorios y las maneras en que se asegura la app de que el paciente si toma la medicina
+
+**Asistente:**
+- Se investigaron referentes clave: **Medisafe** (*Medfriend*), **EveryDose** (*Family Hub*), **MyTherapy**, **Dosecast**, **CareClinic**, **Pillboxie**, **Hero Health** (dispensador inteligente), **AiCure** (visión por computadora) y **Scene Health** (*vDOT*).
+- **Control del cuidador sobre la información del paciente:**
+  - Gestión remota de pauta (crear/editar/pausar/suspender dosis con sync en tiempo real).
+  - Bloqueo por PIN/biometría, modo solo-lectura para paciente y límites máximos diarios.
+  - Multi-paciente y multi-cuidador con roles y permisos diferenciados.
+  - Control de inventario/botiquín con proyección de días y alertas de reposición (*refills*).
+  - Historial auditable y reportes exportables (PDF/correo) para consultas médicas.
+  - Alertas de interacciones medicamentosas y registro clínico complementario (signos vitales, síntomas, citas).
+- **Gestión de los recordatorios:**
+  - Horarios complejos (fijos, intervalos recalculados, días específicos/alternos, ciclos, *PRN*).
+  - Alertas críticas (*Critical Alerts* que suenan en modo silencio) y recordatorios persistentes escalados.
+  - Acciones rápidas desde la notificación o smartwatch (`Tomada`, `Posponer`, `Omitir`).
+  - *Snooze* con ventana de gracia antes de marcar dosis vencida.
+  - Alarmas locales offline, ajuste por zona horaria, identificación visual (forma/color/envase/instrucciones) y notificaciones multicanal (push, SMS, llamada).
+- **Mecanismos para asegurar que el paciente sí toma la medicina (por niveles de certeza):**
+  1. *Confirmación asistida (baja fricción):* registro con motivo de omisión, prevención de doble toma y deshacer con trazabilidad.
+  2. *Escalamiento social al cuidador:* alertas automáticas en tiempo real por dosis no confirmada (*Medfriend*), *nudge*/llamada en un toque y cadena de escalamiento a un segundo familiar.
+  3. *Evidencia física/digital:* escaneo de QR/código de barras/NFC en envase o pastillero, foto rápida de la dosis o video corto asincrónico (*vDOT*).
+  4. *Verificación automática:* visión por computadora en cámara frontal (*AiCure*) o dispensadores/pastilleros IoT con sensores de apertura (*Hero Health*).
+
+---
+
+## 15. Diseño de conexión paciente–cuidador segura, fácil y con mínimo riesgo de desvinculación (`2026-12-07 06:36`)
+
+**Usuario:**
+> como podemos implementar la conexion entre paciente y cuidador en sus aplicaciones de manera segura, enlazadas facilmente y minimo riesgo de desvinculación. hazme una lista de posibilidades
+
+**Asistente:**
+- **Opciones de enlace fácil (baja fricción):**
+  - Híbrido **Código QR escaneable + código temporal de 6 dígitos** como respaldo.
+  - **Enlace mágico por WhatsApp/SMS (Android App Link)** con `assetlinks.json` para vincular en 1 toque.
+  - **Deferred Deep Linking** (mantiene el vínculo incluso si primero instala la app).
+  - **Proximidad NFC** acercando ambos teléfonos.
+  - **Cuenta solo para el cuidador** (Google/correo/Passkey) + **dispositivo administrado del paciente** sin obligarlo a crear cuenta ni recordar contraseñas.
+- **Opciones de seguridad del vínculo:**
+  - Confirmación explícita en 2 pasos (*handshake* donde el cuidador aprueba el dispositivo antes de emitir el token).
+  - Almacenamiento cifrado nativo en **Android Keystore / EncryptedSharedPreferences**.
+  - **Access Token corto + Refresh Token rotativo** (o par de claves ECDSA en el Keystore del dispositivo).
+  - **RBAC estricto en backend:** el token `patient` solo puede leer pauta y registrar/posponer/deshacer tomas (sin editar medicamentos, PIN ni revocar).
+  - Invitaciones de un solo uso con TTL corto (5–10 min), límite estricto de intentos y enlaces firmados con HMAC.
+- **Opciones para mínimo riesgo de desvinculación:**
+  - Ocultar/bloquear la desvinculación en modo paciente detrás del **PIN del cuidador**.
+  - Regla estricta **Offline ≠ Desvinculado**: nunca borrar la sesión por falta de red, timeouts o `5xx`/cold-start de Render; solo revocar ante `401/403` explícito `DEVICE_REVOKED`.
+  - Persistencia nativa prioritaria (**EncryptedSharedPreferences** + **Android Auto Backup**) inmune a limpieza del WebView `localStorage`.
+  - Reconexión multicapa: SSE/WebSocket con backoff exponencial + polling ligero + Push silencioso (FCM) para despertar la app frente a *Doze Mode*.
+  - *Heartbeat* con aviso al cuidador si el teléfono del paciente lleva >12–24 h sin reportarse.
+  - **Multi-cuidador** como respaldo ante pérdida o cambio de teléfono del cuidador principal.
+- **Combinación recomendada para CalmaDosis:** cuenta simple para el cuidador + QR/App Link por WhatsApp + confirmación en 2 pasos + RBAC estricto en Express + token en `EncryptedSharedPreferences` + botón de desvincular protegido por PIN + regla estricta `Offline ≠ Desvinculado` + alerta de dispositivo sin señal.
+
+---
+
+## 16. Respaldo de historial previo a actualización de Antigravity (`2026-12-07 06:50`)
+
+**Usuario:**
+> actualiza el chat y guarda historial de conversacion que voy a instalar una actualización de antigravity
+
+**Asistente:**
+- Se actualizó `chat.md` con las secciones 11 a 16 cubriendo todo lo trabajado entre el 4 y el 7 de diciembre (ajustes de puertos/CORS, fix de Render `calmadosis.onrender.com`, merge a `main`, benchmarking de apps similares y opciones de arquitectura de vinculación segura y resiliente), dejando el contexto listo para retomar tras actualizar Antigravity.
