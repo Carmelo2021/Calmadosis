@@ -1,4 +1,4 @@
-import { Bell, Check, Clock, RotateCcw, Shield, Sun, Volume2, X } from 'lucide-react';
+import { Bell, Check, Clock, Link2, RotateCcw, Shield, Sun, Volume2, X } from 'lucide-react';
 import type {
   ProfileSettings,
   ReminderSettings,
@@ -37,6 +37,7 @@ interface PatientViewProps {
   onDismissUndo: () => void;
   onDismissBanner: () => void;
   onSwitchToCaregiver: () => void;
+  onOpenQuickConnect?: () => void;
 }
 
 export function PatientView({
@@ -52,6 +53,7 @@ export function PatientView({
   onDismissUndo,
   onDismissBanner,
   onSwitchToCaregiver,
+  onOpenQuickConnect,
 }: PatientViewProps) {
   const focalDose = getFocalDose(schedule);
   const takenCount = schedule.filter((item) => item.status === 'taken').length;
@@ -132,15 +134,29 @@ export function PatientView({
             CalmaDosis
           </span>
 
-          <button
-            type="button"
-            onClick={onSwitchToCaregiver}
-            aria-label="Abrir modo cuidador"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Shield className="h-4 w-4 text-teal-700" aria-hidden="true" />
-            <span>Cuidador</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenQuickConnect && (
+              <button
+                type="button"
+                onClick={onOpenQuickConnect}
+                aria-label="Conectar este equipo con un código o QR"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100 whitespace-nowrap shrink-0 cursor-pointer sm:text-sm"
+              >
+                <Link2 className="h-5 w-5 text-teal-700" strokeWidth={2.4} aria-hidden="true" />
+                <span className="hidden sm:inline">Conectar con código</span>
+                <span className="sm:hidden">Conectar</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onSwitchToCaregiver}
+              aria-label="Abrir modo cuidador"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Shield className="h-5 w-5 text-teal-700" strokeWidth={2.4} aria-hidden="true" />
+              <span>Cuidador</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -170,8 +186,8 @@ export function PatientView({
             className="mb-6 rounded-3xl border-2 border-teal-600 bg-teal-50 p-5 sm:p-6"
           >
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-base font-bold text-teal-900">
-                <Bell className="h-5 w-5 text-teal-800 shrink-0" aria-hidden="true" />
+              <div className="flex items-center gap-3 text-lg font-bold text-teal-900">
+                <Bell className="h-7 w-7 text-teal-800 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                 <span>
                   Aviso de {profile.caregiverName} ·{' '}
                   <span className="font-mono tabular-nums">{activeReminderBanner.time}</span>
@@ -181,9 +197,9 @@ export function PatientView({
                 type="button"
                 onClick={onDismissBanner}
                 aria-label="Cerrar aviso"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-teal-900 hover:bg-teal-100 cursor-pointer"
+                className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-teal-900 hover:bg-teal-100 cursor-pointer"
               >
-                <X className="h-5 w-5" aria-hidden="true" />
+                <X className="h-6 w-6" strokeWidth={2.6} aria-hidden="true" />
               </button>
             </div>
 
@@ -204,7 +220,7 @@ export function PatientView({
                 }}
                 className="inline-flex min-h-[56px] flex-1 items-center justify-center gap-2.5 rounded-2xl bg-teal-700 px-6 py-3.5 text-lg font-bold text-white transition-colors hover:bg-teal-800 cursor-pointer"
               >
-                <Check className="h-6 w-6" aria-hidden="true" />
+                <Check className="h-8 w-8" strokeWidth={2.9} aria-hidden="true" />
                 <span>Ya la tomé</span>
               </button>
               <button
@@ -213,9 +229,9 @@ export function PatientView({
                   onSnoozeDose(activeReminderBanner.medicationId, activeReminderBanner.scheduleId);
                   onDismissBanner();
                 }}
-                className="inline-flex min-h-[56px] items-center justify-center gap-2 rounded-2xl border-2 border-teal-300 bg-white px-5 py-3.5 text-lg font-semibold text-teal-950 transition-colors hover:bg-teal-100 cursor-pointer"
+                className="inline-flex min-h-[56px] items-center justify-center gap-2.5 rounded-2xl border-2 border-teal-300 bg-white px-5 py-3.5 text-lg font-semibold text-teal-950 transition-colors hover:bg-teal-100 cursor-pointer"
               >
-                <Clock className="h-5 w-5" aria-hidden="true" />
+                <Clock className="h-6 w-6" strokeWidth={2.5} aria-hidden="true" />
                 <span>En {reminderSettings.snoozeMinutes} min</span>
               </button>
             </div>
@@ -233,18 +249,18 @@ export function PatientView({
                 className={`rounded-3xl border-2 p-5 sm:p-8 ${focalCardToneClass}`}
               >
                 {reminderMatchesFocal && (
-                  <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl bg-teal-700 px-4 py-2.5 text-white">
-                    <span className="flex items-center gap-2 text-base font-semibold">
-                      <Bell className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl bg-teal-700 px-4 py-3 text-white">
+                    <span className="flex items-center gap-2.5 text-base font-semibold">
+                      <Bell className="h-6 w-6 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                       <span>Aviso de {profile.caregiverName}</span>
                     </span>
                     <button
                       type="button"
                       onClick={onDismissBanner}
                       aria-label="Ocultar aviso del cuidador"
-                      className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-white/90 hover:bg-teal-800 cursor-pointer"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-white/95 hover:bg-teal-800 cursor-pointer"
                     >
-                      <X className="h-5 w-5" aria-hidden="true" />
+                      <X className="h-6 w-6" strokeWidth={2.6} aria-hidden="true" />
                     </button>
                   </div>
                 )}
@@ -253,10 +269,12 @@ export function PatientView({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span
-                      className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-base font-bold ${focalEyebrowToneClass}`}
+                      className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-base font-bold ${focalEyebrowToneClass}`}
                     >
-                      {(focalDose.status === 'overdue' || focalDose.status === 'snoozed') && (
-                        <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {focalDose.status === 'due' ? (
+                        <Bell className="h-5 w-5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                      ) : (
+                        <Clock className="h-5 w-5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                       )}
                       <span>{focalCopy.eyebrow}</span>
                     </span>
@@ -269,19 +287,19 @@ export function PatientView({
                     type="button"
                     onClick={handleSpeakFocal}
                     aria-label={`Escuchar indicación de ${focalDose.medication.name}`}
-                    className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-base font-semibold text-teal-950 transition-colors hover:bg-teal-100 cursor-pointer"
+                    className="inline-flex min-h-[52px] items-center gap-2.5 rounded-2xl border-2 border-teal-200 bg-teal-50 px-4 py-2.5 text-base font-bold text-teal-950 transition-colors hover:bg-teal-100 cursor-pointer"
                   >
-                    <Volume2 className="h-5 w-5 text-teal-800" aria-hidden="true" />
+                    <Volume2 className="h-7 w-7 text-teal-800" strokeWidth={2.4} aria-hidden="true" />
                     <span>Escuchar</span>
                   </button>
                 </div>
 
-                {/* Side-by-side Pill Visual + Medicine identity (keeps card compact on mobile) */}
+                {/* Side-by-side Pill Visual + Medicine identity (extra large & crisp for seniors) */}
                 <div className="mt-5 flex items-center gap-4 sm:mt-6 sm:gap-6">
                   <PillVisual
                     shape={focalDose.medication.shape}
                     color={focalDose.medication.color}
-                    size="lg"
+                    size="xl"
                   />
                   <div className="min-w-0 flex-1">
                     <h2 className="break-words text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
@@ -314,7 +332,7 @@ export function PatientView({
                         aria-label={`Confirmar toma de ${focalDose.medication.name}, ${focalDose.medication.dosageLabel}, programada a las ${focalDose.slot.time}`}
                         className="inline-flex min-h-[64px] w-full items-center justify-center gap-3 rounded-2xl bg-teal-700 px-6 py-4 text-xl font-bold text-white transition-colors hover:bg-teal-800 active:scale-[0.99] cursor-pointer"
                       >
-                        <Check className="h-7 w-7" aria-hidden="true" />
+                        <Check className="h-8 w-8" strokeWidth={3} aria-hidden="true" />
                         <span>Ya la tomé</span>
                       </button>
 
@@ -322,9 +340,9 @@ export function PatientView({
                         type="button"
                         onClick={() => onSnoozeDose(focalDose.medication.id, focalDose.slot.id)}
                         aria-label={`Posponer ${focalDose.medication.name} por ${reminderSettings.snoozeMinutes} minutos`}
-                        className="inline-flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-slate-300 bg-white px-6 py-3.5 text-lg font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 cursor-pointer"
+                        className="inline-flex min-h-[58px] w-full items-center justify-center gap-3 rounded-2xl border-2 border-slate-300 bg-white px-6 py-3.5 text-lg font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 cursor-pointer"
                       >
-                        <Clock className="h-5 w-5 text-slate-700" aria-hidden="true" />
+                        <Clock className="h-7 w-7 text-slate-700" strokeWidth={2.4} aria-hidden="true" />
                         <span>Recordarme en {reminderSettings.snoozeMinutes} min</span>
                       </button>
                     </>
@@ -337,7 +355,7 @@ export function PatientView({
                       aria-label={`Confirmar toma de ${focalDose.medication.name}, ${focalDose.medication.dosageLabel}`}
                       className="inline-flex min-h-[64px] w-full items-center justify-center gap-3 rounded-2xl bg-teal-700 px-6 py-4 text-xl font-bold text-white transition-colors hover:bg-teal-800 active:scale-[0.99] cursor-pointer"
                     >
-                      <Check className="h-7 w-7" aria-hidden="true" />
+                      <Check className="h-8 w-8" strokeWidth={3} aria-hidden="true" />
                       <span>Ya la tomé</span>
                     </button>
                   )}
@@ -347,9 +365,9 @@ export function PatientView({
                       type="button"
                       onClick={() => onTakeDose(focalDose.medication.id, focalDose.slot.id)}
                       aria-label={`Confirmar anticipadamente ${focalDose.medication.name} programada a las ${focalDose.slot.time}`}
-                      className="inline-flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-slate-300 bg-slate-50 px-6 py-3.5 text-lg font-semibold text-slate-800 transition-colors hover:border-teal-600 hover:bg-teal-50 hover:text-teal-950 cursor-pointer"
+                      className="inline-flex min-h-[58px] w-full items-center justify-center gap-3 rounded-2xl border-2 border-slate-300 bg-slate-50 px-6 py-3.5 text-lg font-semibold text-slate-800 transition-colors hover:border-teal-600 hover:bg-teal-50 hover:text-teal-950 cursor-pointer"
                     >
-                      <Check className="h-5 w-5 text-teal-800" aria-hidden="true" />
+                      <Check className="h-7 w-7 text-teal-800" strokeWidth={2.7} aria-hidden="true" />
                       <span>Ya la tomé antes</span>
                     </button>
                   )}
@@ -361,8 +379,8 @@ export function PatientView({
                 data-testid="patient-all-done"
                 className="rounded-3xl border border-emerald-200 bg-white p-6 sm:p-9"
               >
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
-                  <Sun className="h-9 w-9" aria-hidden="true" />
+                <div className="flex h-20 w-20 items-center justify-center rounded-3xl border-2 border-emerald-200 bg-emerald-50 text-emerald-700">
+                  <Sun className="h-12 w-12" strokeWidth={2.2} aria-hidden="true" />
                 </div>
                 <h2 className="mt-5 text-3xl font-bold tracking-tight text-slate-900">
                   {totalCount === 0 ? 'Sin tomas programadas hoy' : 'Todo listo por hoy'}
@@ -412,11 +430,11 @@ export function PatientView({
                           key={item.key}
                           className="flex items-center justify-between gap-3 py-4 first:pt-1 last:pb-1"
                         >
-                          <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                          <div className="flex min-w-0 flex-1 items-center gap-4">
                             <PillVisual
                               shape={item.medication.shape}
                               color={item.medication.color}
-                              size="sm"
+                              size="md"
                             />
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-baseline gap-x-2">
@@ -460,9 +478,10 @@ export function PatientView({
                                 type="button"
                                 onClick={() => onTakeDose(item.medication.id, item.slot.id)}
                                 aria-label={`Confirmar toma de ${item.medication.name} de las ${item.slot.time}`}
-                                className="inline-flex min-h-[48px] items-center rounded-xl bg-teal-700 px-4 py-2.5 text-base font-bold text-white transition-colors hover:bg-teal-800 whitespace-nowrap cursor-pointer"
+                                className="inline-flex min-h-[50px] items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-base font-bold text-white transition-colors hover:bg-teal-800 whitespace-nowrap cursor-pointer"
                               >
-                                Tomar
+                                <Check className="h-6 w-6" strokeWidth={2.8} aria-hidden="true" />
+                                <span>Tomar</span>
                               </button>
                             ) : (
                               <span className="text-base font-medium text-slate-600 whitespace-nowrap">
@@ -487,11 +506,11 @@ export function PatientView({
                             key={item.key}
                             className="flex items-center justify-between gap-3 py-3.5 first:pt-2 last:pb-0"
                           >
-                            <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                            <div className="flex min-w-0 flex-1 items-center gap-4">
                               <PillVisual
                                 shape={item.medication.shape}
                                 color={item.medication.color}
-                                size="sm"
+                                size="md"
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-baseline gap-x-2">
@@ -510,8 +529,8 @@ export function PatientView({
 
                             <div className="shrink-0">
                               {isTaken ? (
-                                <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-1.5 text-base font-bold text-emerald-800 whitespace-nowrap">
-                                  <Check className="h-4 w-4" aria-hidden="true" />
+                                <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3.5 py-2 text-base font-bold text-emerald-800 whitespace-nowrap">
+                                  <Check className="h-6 w-6" strokeWidth={2.8} aria-hidden="true" />
                                   <span>Lista</span>
                                 </span>
                               ) : (
@@ -540,8 +559,8 @@ export function PatientView({
           className="fixed inset-x-0 bottom-0 z-40 px-4 pb-4 pb-safe pointer-events-none"
         >
           <div className="pointer-events-auto mx-auto flex max-w-lg items-center justify-between gap-3 rounded-2xl bg-slate-900 px-4 py-3.5 text-white shadow-xl">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <Check className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
+            <div className="flex min-w-0 items-center gap-3">
+              <Check className="h-7 w-7 shrink-0 text-emerald-400" strokeWidth={2.8} aria-hidden="true" />
               <span className="truncate text-base font-semibold">
                 Listo: {lastUndoable.medicationName}
               </span>
@@ -550,9 +569,9 @@ export function PatientView({
               <button
                 type="button"
                 onClick={onUndoLastTake}
-                className="inline-flex min-h-[48px] items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-base font-bold text-slate-900 transition-colors hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-white px-4 py-2 text-base font-bold text-slate-900 transition-colors hover:bg-slate-100 whitespace-nowrap cursor-pointer"
               >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                <RotateCcw className="h-6 w-6" strokeWidth={2.5} aria-hidden="true" />
                 <span>Deshacer</span>
               </button>
               <button
@@ -561,7 +580,7 @@ export function PatientView({
                 aria-label="Cerrar confirmación"
                 className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
               >
-                <X className="h-5 w-5" aria-hidden="true" />
+                <X className="h-6 w-6" strokeWidth={2.5} aria-hidden="true" />
               </button>
             </div>
           </div>

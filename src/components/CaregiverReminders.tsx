@@ -218,6 +218,103 @@ export function CaregiverReminders({
                 />
               </button>
             </div>
+
+            {/* Critical Alerts (bypass silent/DND + repeat follow-up) */}
+            <div className="flex items-center justify-between gap-4 pt-5">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">
+                  Alertas críticas insistentes (Android)
+                </p>
+                <p className="text-xs text-slate-500">
+                  Usa el canal de máxima prioridad y repite el aviso si {patientName} olvida o
+                  cierra la primera notificación sin confirmar.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.criticalAlertsEnabled !== false}
+                onClick={() =>
+                  onUpdateSettings({
+                    ...settings,
+                    criticalAlertsEnabled: !(settings.criticalAlertsEnabled !== false),
+                  })
+                }
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  settings.criticalAlertsEnabled !== false ? 'bg-teal-700' : 'bg-slate-300'
+                }`}
+              >
+                <span className="sr-only">Activar alertas críticas insistentes</span>
+                <span
+                  className={`inline-block h-5 w-5 rounded-full bg-white transition-transform ${
+                    settings.criticalAlertsEnabled !== false ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {settings.criticalAlertsEnabled !== false && (
+              <div className="flex flex-col gap-3 pt-5 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">
+                    Repetir alerta si no confirma
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Envía avisos de respaldo automáticos tras este intervalo mientras siga pendiente.
+                  </p>
+                </div>
+                <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1 self-start">
+                  {[10, 15, 20].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, repeatAlarmMinutes: mins })}
+                      className={`min-h-[36px] rounded-lg px-3 py-1.5 font-mono text-xs font-semibold tabular-nums transition-colors whitespace-nowrap cursor-pointer ${
+                        (settings.repeatAlarmMinutes ?? 10) === mins
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {mins} min
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Escalate to Observers */}
+            <div className="flex items-center justify-between gap-4 pt-5">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">
+                  Escalar a observadores si persiste atraso
+                </p>
+                <p className="text-xs text-slate-500">
+                  Marca la alerta para familiares observadores si pasan 15 min adicionales o si la
+                  alarma fue silenciada sin confirmar.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.notifyObserversOnMissed !== false}
+                onClick={() =>
+                  onUpdateSettings({
+                    ...settings,
+                    notifyObserversOnMissed: !(settings.notifyObserversOnMissed !== false),
+                  })
+                }
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  settings.notifyObserversOnMissed !== false ? 'bg-teal-700' : 'bg-slate-300'
+                }`}
+              >
+                <span className="sr-only">Escalar alertas a observadores</span>
+                <span
+                  className={`inline-block h-5 w-5 rounded-full bg-white transition-transform ${
+                    settings.notifyObserversOnMissed !== false ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </section>
       </div>

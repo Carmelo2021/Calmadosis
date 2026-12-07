@@ -269,3 +269,51 @@
 
 **Asistente:**
 - Se actualizó `chat.md` con las secciones 11 a 16 cubriendo todo lo trabajado entre el 4 y el 7 de diciembre (ajustes de puertos/CORS, fix de Render `calmadosis.onrender.com`, merge a `main`, benchmarking de apps similares y opciones de arquitectura de vinculación segura y resiliente), dejando el contexto listo para retomar tras actualizar Antigravity.
+
+---
+
+## 17. Rol Observador (solo lectura) y vinculación en dos pasos (`2026-12-07 06:56` – `07:51`)
+
+**Usuario:**
+> cual de estas opciones permite multiples cuidadores u un cuidador y varios observadores  
+> explicame la vinculación en dos pasos primero y luego pasa a diseñar e implementar el rol observador  
+> si el cuidador o el observador quieren revisar pero estan en un pc, como se afecta el proceso de vinculación?  
+> implementa la funcionalidad completa
+
+**Asistente:**
+- **Rol Observador (`observer`) con RBAC real:**
+  - Ampliado `PairingRole` (`'patient' | 'caregiver' | 'observer'`) en `src/types/pillbox.ts`, `src/utils/pairingUtils.ts`, `server/models.ts` y `server/index.ts`.
+  - Backend bloquea `PUT /api/state` (`403 READ_ONLY_ROLE`), oculta `profile.caregiverPin` al observador, restringe la creación de códigos solo a `caregiver` y permite al observador desvincular únicamente su propio dispositivo.
+  - Interfaz en **Modo Observador (solo lectura)** con 3 secciones (`Resumen`, `Botiquín`, `Historial`), sin botones de edición ni cambio a Vista Paciente.
+- **Vinculación en 2 pasos (*2-step handshake*), QR ISO-18004 y soporte PC:**
+  - Modelo `PairingRequestModel` (TTL 3 min) + endpoints `/api/pairing/claim`, `/api/pairing/web-session`, `/api/pairing/requests`, `/approve` y `/reject` con aprobación explícita y ajuste de rol por el cuidador.
+  - Generador QR ISO/IEC 18004 sin dependencias (`src/utils/qrCode.ts`, `src/components/QrCodeBox.tsx`) para invitaciones (`?vincular=`) y **QR inverso estilo WhatsApp Web para PC** (`?aprobar=`).
+  - Sesiones temporales para PC compartida (`sessionStorage` + caducidad de 24 h en servidor), detección automática de navegador/SO, botón rápido `"Conectar con código"` en PC no vinculada y banner de aprobación en vivo en `CaregiverView`.
+
+---
+
+## 18. Bloques de inventario/refills, alertas de omisión/reportes/interacciones, horarios complejos, alertas críticas, PWA offline y pastillero visual (`2026-12-07 08:59` – `09:16`)
+
+**Usuario:**
+> actualiza la app android  
+> de los proyectos que encontraste me interesasn estas tres funcionalidades: Control de inventario y reposición (refills) / Seguimiento remoto, alertas de dosis omitidas al cuidador, reportes compartidos e interacciones / Horarios complejos, alertas críticas (saltan modo silencio), funcionamiento offline y diseño visual tipo pastillero.  
+> luego de implementar analiza los flow de los requerimientos mas importantes. Ten en cuenta para un caso de prueba que el paciente puede olvidar tomar el medicamento o deshabilitar la alarma,
+
+**Asistente:**
+- **Horarios complejos y pastillero visual:** soporte para `daily`, `specific_days`, `every_n_days`, `interval` (6/8/12 h) y `prn` (con tope diario `maxDailyUnits`) en `pillboxEngine.ts` y `MedicationModal.tsx`; nuevo `PillboxVisualBoard.tsx` con selector de 7 días y 4 compartimentos (`Mañana / Mediodía / Tarde / Noche`).
+- **Alertas críticas y modo offline:** canal Android `calmadosis_critical` (importancia 5, botones `Ya la tomé` / `Posponer`, repetición insistente `+10/15/20 min`), deep links Android (`?vincular=` / `?aprobar=` en `AndroidManifest.xml` y `nativeBridge.ts`), notificaciones web para cuidador/observadores y PWA offline (`public/sw.js`, `public/manifest.webmanifest`).
+- **Inventario avanzado y refills:** fecha de vencimiento y lote, alertas de caducidad, conteo físico exacto en `RestockModal.tsx`, estado `Pedido en farmacia`, pausar/reactivar medicamentos y lista automática para farmacia compartible por WhatsApp.
+- **Interacciones y reportes compartidos:** motor `src/utils/interactionsEngine.ts` (fármaco–fármaco y fármaco–alimento con vista previa en vivo), `src/utils/reportExporter.ts` (reporte médico imprimible/PDF y resumen WhatsApp de 7/30 días) y motivos de omisión.
+- **Pruebas y análisis de flujos críticos:** `21/21` pruebas pasando, incluyendo casos explícitos de **paciente que olvida la dosis** (escalamiento cuidador → observadores) y **paciente que silencia/deshabilita la alarma sin tomar** (`markAlarmDismissed`, alerta crítica inmediata sin descontar stock ni marcar tomada).
+
+---
+
+## 19. Iconos más grandes y claros en Vista Paciente + sincronización Android (`2026-12-07 11:10`)
+
+**Usuario:**
+> al pciente ponle los iconos mas grandes y claros,  
+> actualiza la app android, luego commit y push
+
+**Asistente:**
+- Ampliados los iconos y pastillas visuales para el adulto mayor en `PillVisual.tsx` (nuevo tamaño `xl` de `96–112 px`, `md` de `56 px`, contornos gruesos de mayor contraste) y `PatientView.tsx` (botones principales, lista diaria, avisos y barra `Deshacer` con iconos `24–32 px` y `strokeWidth` reforzado).
+- Sincronizado el proyecto Android (`npm run cap:sync`), verificado (`lint`, `21/21` tests, `build`), commiteado en `main` e intentado el `push`.

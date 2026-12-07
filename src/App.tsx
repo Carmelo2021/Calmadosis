@@ -7,51 +7,73 @@ import { PinModal } from './components/PinModal';
 import { RestockModal } from './components/RestockModal';
 import { createSeedState, loadPillboxState, savePillboxState } from './data/seedData';
 import type {
+  ActivePairingRequestTicket,
   CaregiverSection,
   LinkedDeviceInfo,
   Medication,
   MedicationFormInput,
   PairingRole,
   PairingSession,
+  PendingPairingRequest,
   PillboxState,
   ProfileSettings,
+  RefillStatus,
   ReminderSettings,
   ScheduledDoseItem,
+  SessionScope,
   SyncStatusSnapshot,
   ViewMode,
 } from './types/pillbox';
 import {
+  adjustMedicationStockExact,
   buildDailySchedule,
   computeAdherenceStats,
   computeSmartAlerts,
   getDateKey,
+  markAlarmDismissed,
   markDoseSkipped,
   markDoseTaken,
   restockMedication,
+  setMedicationRefillStatus,
   snoozeDose,
+  toggleMedicationActive,
   undoDoseAction,
 } from './utils/pillboxEngine';
-import { extractPairingCodeFromSearch } from './utils/pairingUtils';
+import {
+  extractApprovalRequestIdFromSearch,
+  extractPairingCodeFromSearch,
+  getPairingRoleLabel,
+} from './utils/pairingUtils';
 import { playFriendlyChime } from './utils/sound';
 import {
+  notifyCaregiverInBrowser,
   registerAndroidBackHandler,
   registerAppResumeHandler,
+  registerAppUrlOpenHandler,
+  registerNotificationActionHandler,
   scheduleDailyDoseNotifications,
   triggerGentleHaptic,
 } from './services/nativeBridge';
 import {
+  approvePairingRequest,
   broadcastLocalTabSync,
   claimPairingCode,
   createPairingCode,
+  createWebQrSession,
   fetchRemoteSnapshot,
+  getCurrentDeviceAutoLabel,
   getStoredRevision,
   hasPendingSync,
   hasRemoteBackend,
+  inspectPairingRequest,
   listLinkedDevices,
+  listPendingPairingRequests,
   loadNativeCache,
   loadNativePairingSession,
   loadPairingSession,
+  pollPairingRequestStatus,
   pushRemoteState,
+  rejectPairingRequest,
   revokeLinkedDevice,
   saveNativeCache,
   savePairingSession,
@@ -66,8 +88,11 @@ export default function App() {
   );
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const existing = loadPairingSession();
-    return existing?.role === 'caregiver' ? 'caregiver' : 'patient';
+    return existing?.role === 'caregiver' || existing?.role === 'observer'
+      ? 'caregiver'
+      : 'patient';
   });
+  const isObserver = pairingSession?.role === 'observer';
   const [caregiverSection, setCaregiverSection] = useState<CaregiverSection>('overview');
   const [now, setNow] = useState<Date>(() => new Date());
 
@@ -80,12 +105,32 @@ export default function App() {
   const [incomingPairingCode, setIncomingPairingCode] = useState<string | null>(() =>
     typeof window !== 'undefined' ? extractPairingCodeFromSearch(window.location.search) : null
   );
+  const [incomingApprovalId, setIncomingApprovalId] = useState<string | null>(() =>
+    typeof window !== 'undefined'
+      ? extractApprovalRequestIdFromSearch(window.location.search)
+      : null
+  );
+  const [incomingApprovalRequest, setIncomingApprovalRequest] =
+    useState<PendingPairingRequest | null>(null);
+  const [pairingModalInitialTab, setPairingModalInitialTab] = useState<
+    'generate' | 'claim' | 'web-qr'
+  >(() =>
+    typeof window !== 'undefined' && extractPairingCodeFromSearch(window.location.search)
+      ? 'claim'
+      : 'generate'
+  );
   const [pairingModalOpen, setPairingModalOpen] = useState<boolean>(() =>
     typeof window !== 'undefined'
-      ? Boolean(extractPairingCodeFromSearch(window.location.search))
+      ? Boolean(
+          extractPairingCodeFromSearch(window.location.search) ||
+            extractApprovalRequestIdFromSearch(window.location.search)
+        )
       : false
   );
   const [linkedDevices, setLinkedDevices] = useState<LinkedDeviceInfo[]>([]);
+  const [pendingRequests, setPendingRequests] = useState<PendingPairingRequest[]>([]);
+  const [activeTicket, setActiveTicket] = useState<ActivePairingRequestTicket | null>(null);
+  const [ticketNotice, setTicketNotice] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>(() => ({
     connection: hasRemoteBackend() ? 'syncing' : 'local',
     revision: getStoredRevision(),
@@ -117,6 +162,7 @@ export default function App() {
   const revisionRef = useRef<number>(getStoredRevision());
   const stateRef = useRef<PillboxState>(state);
   const sseConnectedRef = useRef(false);
+  const notifiedAlertIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     stateRef.current = state;
@@ -133,8 +179,12 @@ export default function App() {
   }, []);
 
   const refreshDevicesList = useCallback(async () => {
-    const devices = await listLinkedDevices();
+    const [devices, pending] = await Promise.all([
+      listLinkedDevices(),
+      listPendingPairingRequests(),
+    ]);
     setLinkedDevices(devices);
+    setPendingRequests(pending);
     setSyncStatus((prev) => ({
       ...prev,
       linkedDevicesCount: devices.length,
@@ -229,6 +279,9 @@ export default function App() {
 
       if (active && nativeSession) {
         setPairingSession(nativeSession);
+        if (nativeSession.role === 'observer' || nativeSession.role === 'caregiver') {
+          setViewMode('caregiver');
+        }
       }
       if (active && nativeCached) {
         applyingRemoteRef.current = true;
@@ -254,7 +307,7 @@ export default function App() {
     savePillboxState(state);
     void saveNativeCache(state);
 
-    if (applyingRemoteRef.current) return;
+    if (applyingRemoteRef.current || isObserver) return;
 
     broadcastLocalTabSync(state, pairingSession?.deviceId);
 
@@ -301,7 +354,90 @@ export default function App() {
     }, 500);
 
     return () => window.clearTimeout(timer);
-  }, [state, pairingSession?.deviceId, applyRemoteStateSafely]);
+  }, [state, pairingSession?.deviceId, isObserver, applyRemoteStateSafely]);
+
+  // Inspect scanned reverse-QR approval link (?aprobar=req-...) on caregiver's device
+  useEffect(() => {
+    if (!incomingApprovalId || isObserver) return;
+    let active = true;
+    (async () => {
+      const req = await inspectPairingRequest(incomingApprovalId);
+      if (!active) return;
+      if (req) {
+        setIncomingApprovalRequest(req);
+        setViewMode('caregiver');
+        setPairingModalOpen(true);
+      } else {
+        setTicketNotice('La solicitud QR escaneada ya caducó o fue atendida.');
+        setIncomingApprovalId(null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [incomingApprovalId, isObserver]);
+
+  // Poll active 2-step handshake ticket (code claim or PC reverse-QR) until approved/rejected/expired
+  useEffect(() => {
+    if (!activeTicket) return;
+    let cancelled = false;
+
+    const checkOnce = async () => {
+      const result = await pollPairingRequestStatus(activeTicket, stateRef.current);
+      if (cancelled) return;
+
+      if (result.status === 'approved') {
+        setActiveTicket(null);
+        setTicketNotice(null);
+        setPairingSession(result.session);
+        applyRemoteStateSafely(result.state, result.revision, result.updatedAt);
+        await refreshDevicesList();
+
+        if (
+          typeof window !== 'undefined' &&
+          (window.location.search.includes('vincular') || window.location.search.includes('code'))
+        ) {
+          const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+          window.history.replaceState({}, '', cleanUrl);
+        }
+        setIncomingPairingCode(null);
+
+        if (result.session.role === 'patient') {
+          setViewMode('patient');
+          setPairingModalOpen(false);
+        } else if (result.session.role === 'observer') {
+          setViewMode('caregiver');
+          setCaregiverSection('overview');
+          setPairingModalOpen(false);
+          showCaregiverFeedback('Aprobado en modo observador (solo lectura) con seguimiento en vivo.');
+        } else {
+          setViewMode('caregiver');
+          setPairingModalOpen(false);
+          showCaregiverFeedback('Dispositivo aprobado y sincronizado en vivo.');
+        }
+      } else if (result.status === 'rejected') {
+        setActiveTicket(null);
+        setTicketNotice(
+          'El cuidador rechazó la solicitud de vinculación. Pide un nuevo código si fue un error.'
+        );
+      } else if (result.status === 'expired') {
+        setActiveTicket(null);
+        setTicketNotice(
+          result.message ?? 'La solicitud caducó sin aprobación. Genera un nuevo código o QR.'
+        );
+      }
+    };
+
+    void checkOnce();
+    const intervalId = window.setInterval(() => {
+      void checkOnce();
+    }, 2_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [activeTicket, applyRemoteStateSafely, refreshDevicesList, showCaregiverFeedback]);
 
   // Layer 1: Real-time SSE stream (remote backend) + Layer 2: Multi-tab BroadcastChannel (local)
   useEffect(() => {
@@ -314,10 +450,14 @@ export default function App() {
       onDeviceListChanged: () => {
         void refreshDevicesList();
       },
+      onPairingRequestsChanged: () => {
+        void refreshDevicesList();
+      },
       onDeviceRevoked: async () => {
         await savePairingSession(null);
         setPairingSession(null);
         setLinkedDevices([]);
+        setPendingRequests([]);
         setSyncStatus((prev) => ({
           ...prev,
           connection: 'revoked',
@@ -339,10 +479,16 @@ export default function App() {
       },
     });
 
-    const unsubLocalTabs = subscribeToLocalTabUpdates((remoteTabState) => {
-      applyRemoteStateSafely(remoteTabState);
-      void refreshDevicesList();
-    }, pairingSession?.deviceId);
+    const unsubLocalTabs = subscribeToLocalTabUpdates(
+      (remoteTabState) => {
+        applyRemoteStateSafely(remoteTabState);
+        void refreshDevicesList();
+      },
+      pairingSession?.deviceId,
+      () => {
+        void refreshDevicesList();
+      }
+    );
 
     return () => {
       unsubRemote();
@@ -359,7 +505,7 @@ export default function App() {
   // Layer 3 & 4: Foreground / Focus / Android Resume / Online sync + 20s lightweight fallback check
   useEffect(() => {
     const syncOnResume = async () => {
-      if (hasRemoteBackend() && hasPendingSync()) {
+      if (!isObserver && hasRemoteBackend() && hasPendingSync()) {
         const flushed = await pushRemoteState(stateRef.current, revisionRef.current);
         if (flushed.mergedState) {
           applyRemoteStateSafely(flushed.mergedState, flushed.revision, flushed.syncedAt);
@@ -407,12 +553,71 @@ export default function App() {
       unsubNativeResume();
       window.clearInterval(fallbackPollId);
     };
-  }, [pullLatestFromServer, refreshDevicesList, applyRemoteStateSafely]);
+  }, [isObserver, pullLatestFromServer, refreshDevicesList, applyRemoteStateSafely]);
 
-  // Keep Android local notifications in sync with active medications
+  // Handle Android deep links / QR scans (e.g. https://calmadosis.onrender.com/?vincular=... or ?aprobar=...)
   useEffect(() => {
-    void scheduleDailyDoseNotifications(state.medications, state.profile.patientName);
-  }, [state.medications, state.profile.patientName]);
+    return registerAppUrlOpenHandler((incomingUrl) => {
+      try {
+        const parsed = new URL(incomingUrl);
+        const pairingCode = extractPairingCodeFromSearch(parsed.search);
+        if (pairingCode) {
+          setIncomingPairingCode(pairingCode);
+          setPairingModalInitialTab('claim');
+          setPairingModalOpen(true);
+          return;
+        }
+        const approvalId = extractApprovalRequestIdFromSearch(parsed.search);
+        if (approvalId) {
+          setIncomingApprovalId(approvalId);
+        }
+      } catch {
+        // Ignore malformed deep link
+      }
+    });
+  }, []);
+
+  // Keep Android local dose notifications in sync on patient devices only (with critical follow-ups)
+  useEffect(() => {
+    if (pairingSession && pairingSession.role !== 'patient') return;
+    const today = getDateKey(new Date());
+    const takenKeysToday = new Set(
+      state.doseLogs
+        .filter((l) => l.dateKey === today && l.status === 'taken')
+        .map((l) => `${l.medicationId}::${l.scheduleId}`)
+    );
+    void scheduleDailyDoseNotifications(
+      state.medications,
+      state.profile.patientName,
+      state.reminderSettings,
+      takenKeysToday
+    );
+  }, [state.medications, state.doseLogs, state.profile.patientName, state.reminderSettings, pairingSession]);
+
+  // Handle Android notification direct actions ("Ya la tomé" / "Posponer")
+  useEffect(() => {
+    return registerNotificationActionHandler(({ actionId, medicationId, scheduleId }) => {
+      if (isObserver) return;
+      const nowDate = new Date();
+      const dateKey = getDateKey(nowDate);
+      const mins = nowDate.getHours() * 60 + nowDate.getMinutes();
+      if (actionId === 'TAKE_DOSE') {
+        setState((prev) => markDoseTaken(prev, medicationId, scheduleId, dateKey, 'patient', nowDate));
+      } else if (actionId === 'SNOOZE_DOSE') {
+        setState((prev) =>
+          snoozeDose(
+            prev,
+            medicationId,
+            scheduleId,
+            dateKey,
+            mins,
+            prev.reminderSettings.snoozeMinutes,
+            nowDate
+          )
+        );
+      }
+    });
+  }, [isObserver]);
 
   // Predictable Android hardware/gesture back button handling
   useEffect(() => {
@@ -438,14 +643,17 @@ export default function App() {
       if (viewMode === 'caregiver') {
         if (caregiverSection !== 'overview') {
           setCaregiverSection('overview');
-        } else {
-          setViewMode('patient');
+          return true;
         }
-        return true;
+        if (!isObserver) {
+          setViewMode('patient');
+          return true;
+        }
+        return false;
       }
       return false;
     });
-  }, [pairingModalOpen, pinModalOpen, medModalOpen, restockMed, viewMode, caregiverSection]);
+  }, [pairingModalOpen, pinModalOpen, medModalOpen, restockMed, viewMode, caregiverSection, isObserver]);
 
   // Clean up timers on unmount
   useEffect(() => {
@@ -483,9 +691,42 @@ export default function App() {
   );
 
   const smartAlerts = useMemo(
-    () => computeSmartAlerts(state.medications, todaySchedule, state.profile.patientName, now),
-    [state.medications, todaySchedule, state.profile.patientName, now]
+    () =>
+      computeSmartAlerts(
+        state.medications,
+        todaySchedule,
+        state.profile.patientName,
+        now,
+        state.reminderSettings,
+        state.activity
+      ),
+    [
+      state.medications,
+      todaySchedule,
+      state.profile.patientName,
+      now,
+      state.reminderSettings,
+      state.activity,
+    ]
   );
+
+  // Actively alert caregivers and observers in browser/OS when a dose is overdue or alarm was silenced
+  useEffect(() => {
+    if (viewMode !== 'caregiver') return;
+    for (const alert of smartAlerts) {
+      const isUrgentDoseAlert =
+        alert.category === 'overdue' || alert.category === 'alarm_dismissed';
+      if (!isUrgentDoseAlert) continue;
+      if (isObserver && !alert.escalateToObservers) continue;
+      if (notifiedAlertIdsRef.current.has(alert.id)) continue;
+
+      notifiedAlertIdsRef.current.add(alert.id);
+      if (state.reminderSettings.soundEnabled) {
+        playFriendlyChime();
+      }
+      void notifyCaregiverInBrowser(alert.title, alert.description);
+    }
+  }, [smartAlerts, viewMode, isObserver, state.reminderSettings.soundEnabled]);
 
   const adherenceStats = useMemo(
     () => computeAdherenceStats(state.medications, state.doseLogs, now),
@@ -503,7 +744,7 @@ export default function App() {
   const handleGeneratePairingCode = async (targetRole: PairingRole) => {
     const { challenge, creatorSession } = await createPairingCode({
       targetRole,
-      creatorLabel: `Teléfono de ${state.profile.caregiverName}`,
+      creatorLabel: `${state.profile.caregiverName} (${getCurrentDeviceAutoLabel()})`,
       creatorRole: 'caregiver',
       initialState: state,
     });
@@ -514,30 +755,75 @@ export default function App() {
     return challenge;
   };
 
-  const handleClaimPairingCode = async (code: string, deviceLabel: string) => {
-    const claimed = await claimPairingCode({
+  const handleClaimPairingCode = async (
+    code: string,
+    deviceLabel: string,
+    sessionScope: SessionScope
+  ) => {
+    setTicketNotice(null);
+    const ticket = await claimPairingCode({
       code,
       deviceLabel,
-      fallbackState: state,
+      sessionScope,
     });
-
-    setPairingSession(claimed.session);
-    applyRemoteStateSafely(claimed.state, claimed.revision, claimed.updatedAt);
+    setActiveTicket(ticket);
     await refreshDevicesList();
+  };
 
-    // Clear ?vincular= query param cleanly from URL after pairing
-    if (typeof window !== 'undefined' && window.location.search.includes('vincular')) {
-      const cleanUrl = `${window.location.origin}${window.location.pathname}`;
-      window.history.replaceState({}, '', cleanUrl);
+  const handleStartWebQrSession = async (
+    requestedRole: PairingRole,
+    deviceLabel: string,
+    sessionScope: SessionScope
+  ) => {
+    setTicketNotice(null);
+    const ticket = await createWebQrSession({
+      requestedRole,
+      deviceLabel,
+      sessionScope,
+    });
+    setActiveTicket(ticket);
+    await refreshDevicesList();
+  };
+
+  const handleApprovePairingRequest = async (requestId: string, role: PairingRole) => {
+    const res = await approvePairingRequest(requestId, {
+      role,
+      creatorLabel: `${state.profile.caregiverName} (${getCurrentDeviceAutoLabel()})`,
+      initialState: state,
+    });
+    if (!res.ok) {
+      throw new Error(res.error ?? 'No se pudo aprobar el dispositivo.');
     }
-    setIncomingPairingCode(null);
+    if (res.creatorSession) {
+      setPairingSession(res.creatorSession);
+    }
+    if (incomingApprovalRequest?.requestId === requestId) {
+      setIncomingApprovalRequest(null);
+      setIncomingApprovalId(null);
+      if (typeof window !== 'undefined' && window.location.search.includes('aprobar')) {
+        const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    }
+    await refreshDevicesList();
+    showCaregiverFeedback(
+      `Dispositivo aprobado como ${getPairingRoleLabel(role)} y sincronizado en vivo.`
+    );
+  };
 
-    if (claimed.session.role === 'patient') {
-      setViewMode('patient');
-      setPairingModalOpen(false);
-    } else {
-      setViewMode('caregiver');
-      showCaregiverFeedback('Dispositivo vinculado y sincronizado en vivo.');
+  const handleRejectPairingRequest = async (requestId: string) => {
+    const ok = await rejectPairingRequest(requestId);
+    if (incomingApprovalRequest?.requestId === requestId) {
+      setIncomingApprovalRequest(null);
+      setIncomingApprovalId(null);
+      if (typeof window !== 'undefined' && window.location.search.includes('aprobar')) {
+        const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    }
+    if (ok) {
+      await refreshDevicesList();
+      showCaregiverFeedback('Solicitud de vinculación rechazada.');
     }
   };
 
@@ -557,6 +843,7 @@ export default function App() {
     scheduleId: string,
     actor: 'patient' | 'caregiver'
   ) => {
+    if (isObserver) return;
     void triggerGentleHaptic();
     const med = state.medications.find((m) => m.id === medicationId);
     setState((prev) => markDoseTaken(prev, medicationId, scheduleId, todayKey, actor, new Date()));
@@ -584,6 +871,7 @@ export default function App() {
   };
 
   const handleSnoozeDose = (medicationId: string, scheduleId: string) => {
+    if (isObserver) return;
     void triggerGentleHaptic();
     setState((prev) =>
       snoozeDose(
@@ -606,6 +894,7 @@ export default function App() {
   };
 
   const handleUndoDose = (medicationId: string, scheduleId: string) => {
+    if (isObserver) return;
     setState((prev) => undoDoseAction(prev, medicationId, scheduleId, todayKey));
     if (
       lastUndoable &&
@@ -619,11 +908,28 @@ export default function App() {
     }
   };
 
-  const handleSkipDose = (medicationId: string, scheduleId: string) => {
-    setState((prev) => markDoseSkipped(prev, medicationId, scheduleId, todayKey, new Date()));
+  const handleSkipDose = (medicationId: string, scheduleId: string, reason?: string) => {
+    if (isObserver) return;
+    setState((prev) => markDoseSkipped(prev, medicationId, scheduleId, todayKey, new Date(), reason));
+  };
+
+  const handleDismissAlarmBanner = () => {
+    if (activeReminderBanner && !isObserver) {
+      setState((prev) =>
+        markAlarmDismissed(
+          prev,
+          activeReminderBanner.medicationId,
+          activeReminderBanner.scheduleId,
+          todayKey,
+          new Date()
+        )
+      );
+    }
+    setActiveReminderBanner(null);
   };
 
   const handleSendFriendlyReminder = (item: ScheduledDoseItem, switchToPatient = false) => {
+    if (isObserver) return;
     if (state.reminderSettings.soundEnabled) {
       playFriendlyChime();
     }
@@ -671,6 +977,7 @@ export default function App() {
   };
 
   const handleSaveMedication = (input: MedicationFormInput, existingId?: string) => {
+    if (isObserver) return;
     if (existingId) {
       setState((prev) => ({
         ...prev,
@@ -696,6 +1003,7 @@ export default function App() {
   };
 
   const handleDeleteMedication = (medicationId: string) => {
+    if (isObserver) return;
     const med = state.medications.find((m) => m.id === medicationId);
     setState((prev) => ({
       ...prev,
@@ -713,23 +1021,64 @@ export default function App() {
     }
   };
 
-  const handleConfirmRestock = (medicationId: string, amount: number) => {
+  const handleConfirmRestock = (
+    medicationId: string,
+    amount: number,
+    meta?: { expirationDate?: string; batchNumber?: string }
+  ) => {
+    if (isObserver) return;
     const med = state.medications.find((m) => m.id === medicationId);
-    setState((prev) => restockMedication(prev, medicationId, amount, new Date()));
+    setState((prev) => restockMedication(prev, medicationId, amount, new Date(), meta));
     if (med) {
       showCaregiverFeedback(`Se sumaron +${amount} ${med.unitName} a ${med.name}.`);
     }
   };
 
+  const handleConfirmExactCount = (medicationId: string, exactStock: number) => {
+    if (isObserver) return;
+    const med = state.medications.find((m) => m.id === medicationId);
+    setState((prev) => adjustMedicationStockExact(prev, medicationId, exactStock, new Date()));
+    if (med) {
+      showCaregiverFeedback(`Conteo físico de ${med.name} ajustado a ${exactStock} ${med.unitName}.`);
+    }
+  };
+
+  const handleToggleMedicationActive = (medicationId: string) => {
+    if (isObserver) return;
+    const med = state.medications.find((m) => m.id === medicationId);
+    setState((prev) => toggleMedicationActive(prev, medicationId));
+    if (med) {
+      showCaregiverFeedback(
+        med.active ? `${med.name} fue pausado.` : `${med.name} fue reactivado en la pauta.`
+      );
+    }
+  };
+
+  const handleToggleRefillStatus = (medicationId: string, nextStatus: RefillStatus) => {
+    if (isObserver) return;
+    const med = state.medications.find((m) => m.id === medicationId);
+    setState((prev) => setMedicationRefillStatus(prev, medicationId, nextStatus, new Date()));
+    if (med) {
+      showCaregiverFeedback(
+        nextStatus === 'ordered'
+          ? `${med.name} marcado como pedido en farmacia.`
+          : `Se quitó la marca de pedido de ${med.name}.`
+      );
+    }
+  };
+
   const handleUpdateReminderSettings = (reminderSettings: ReminderSettings) => {
+    if (isObserver) return;
     setState((prev) => ({ ...prev, reminderSettings }));
   };
 
   const handleUpdateProfile = (profile: ProfileSettings) => {
+    if (isObserver) return;
     setState((prev) => ({ ...prev, profile }));
   };
 
   const handleResetDemoData = () => {
+    if (isObserver) return;
     const fresh = createSeedState(new Date());
     setState(fresh);
     setLastUndoable(null);
@@ -760,15 +1109,29 @@ export default function App() {
             }
             setLastUndoable(null);
           }}
-          onDismissBanner={() => setActiveReminderBanner(null)}
+          onDismissBanner={handleDismissAlarmBanner}
           onSwitchToCaregiver={handleRequestCaregiverMode}
+          onOpenQuickConnect={
+            !pairingSession
+              ? () => {
+                  setIncomingPairingCode(null);
+                  setTicketNotice(null);
+                  setPairingModalInitialTab('claim');
+                  setPairingModalOpen(true);
+                  void refreshDevicesList();
+                }
+              : undefined
+          }
         />
       ) : (
         <CaregiverView
           activeSection={caregiverSection}
           onSelectSection={setCaregiverSection}
+          isObserver={isObserver}
           profile={state.profile}
           medications={state.medications}
+          doseLogs={state.doseLogs}
+          fullState={state}
           todaySchedule={todaySchedule}
           alerts={smartAlerts}
           adherenceDays={adherenceStats.days}
@@ -776,13 +1139,18 @@ export default function App() {
           activity={state.activity}
           reminderSettings={state.reminderSettings}
           syncStatus={syncStatus}
+          pendingRequests={pendingRequests}
           feedbackBanner={caregiverFeedback}
           onSwitchToPatient={() => setViewMode('patient')}
           onOpenPairing={() => {
             setIncomingPairingCode(null);
+            setTicketNotice(null);
+            setPairingModalInitialTab(isObserver ? 'claim' : 'generate');
             setPairingModalOpen(true);
             void refreshDevicesList();
           }}
+          onApprovePairingRequest={handleApprovePairingRequest}
+          onRejectPairingRequest={handleRejectPairingRequest}
           onAddMedication={() => {
             setEditingMed(null);
             setMedModalOpen(true);
@@ -792,6 +1160,8 @@ export default function App() {
             setMedModalOpen(true);
           }}
           onDeleteMedication={handleDeleteMedication}
+          onToggleMedicationActive={handleToggleMedicationActive}
+          onToggleRefillStatus={handleToggleRefillStatus}
           onOpenRestock={(med) => setRestockMed(med)}
           onTakeDoseAsCaregiver={(medId, slotId) => handleTakeDose(medId, slotId, 'caregiver')}
           onSkipDose={handleSkipDose}
@@ -807,6 +1177,7 @@ export default function App() {
       <MedicationModal
         open={medModalOpen}
         editingMedication={editingMed}
+        existingMedications={state.medications}
         onClose={() => {
           setMedModalOpen(false);
           setEditingMed(null);
@@ -818,6 +1189,7 @@ export default function App() {
         medication={restockMed}
         onClose={() => setRestockMed(null)}
         onConfirmRestock={handleConfirmRestock}
+        onConfirmExactCount={handleConfirmExactCount}
       />
 
       <PinModal
@@ -829,20 +1201,34 @@ export default function App() {
 
       <PairingModal
         open={pairingModalOpen}
-        initialTab={incomingPairingCode ? 'claim' : 'generate'}
+        initialTab={incomingPairingCode || isObserver ? 'claim' : pairingModalInitialTab}
         initialCode={incomingPairingCode}
+        incomingApprovalRequest={incomingApprovalRequest}
+        isObserver={isObserver}
         patientName={state.profile.patientName}
         caregiverName={state.profile.caregiverName}
         session={pairingSession}
         devices={linkedDevices}
+        pendingRequests={pendingRequests}
+        activeTicket={activeTicket}
+        ticketNotice={ticketNotice}
         syncStatus={syncStatus}
         hasRemoteBackend={hasRemoteBackend()}
         onClose={() => {
           setPairingModalOpen(false);
           setIncomingPairingCode(null);
+          setIncomingApprovalRequest(null);
+          setIncomingApprovalId(null);
         }}
         onGenerateCode={handleGeneratePairingCode}
         onClaimCode={handleClaimPairingCode}
+        onStartWebQrSession={handleStartWebQrSession}
+        onCancelActiveTicket={() => {
+          setActiveTicket(null);
+          setTicketNotice(null);
+        }}
+        onApproveRequest={handleApprovePairingRequest}
+        onRejectRequest={handleRejectPairingRequest}
         onRevokeDevice={handleRevokeDevice}
         onSyncNow={() => pullLatestFromServer(false)}
       />

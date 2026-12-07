@@ -10,16 +10,25 @@ import {
   LinkedDeviceModel,
   MedicationModel,
   PairingCodeModel,
+  PairingRequestModel,
   PillboxAccountModel,
 } from './models';
-import type { PairingRole, PillboxState } from '../src/types/pillbox';
+import type {
+  DevicePlatform,
+  PairingRole,
+  PillboxState,
+  SessionScope,
+} from '../src/types/pillbox';
 import { createSeedState } from '../src/data/seedData';
+import { getDefaultDeviceLabel, isValidPairingRole } from '../src/utils/pairingUtils';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
 const DEFAULT_ACCOUNT_ID = 'default-family';
 const PAIRING_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const MAX_CLAIM_ATTEMPTS_PER_IP = 10;
+const HANDSHAKE_TTL_MS = 3 * 60 * 1000; // 3 minutes for caregiver approval
+const TEMP_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours for shared-PC temporary sessions
+const MAX_CLAIM_ATTEMPTS_PER_IP = 12;
 const CLAIM_RATE_WINDOW_MS = 10 * 60 * 1000;
 
 const allowedOrigins = (
@@ -101,7 +110,12 @@ function getAccountId(req: express.Request): string {
 
 function broadcastAccountEvent(
   accountId: string,
-  eventName: 'state_updated' | 'device_linked' | 'device_revoked',
+  eventName:
+    | 'state_updated'
+    | 'device_linked'
+    | 'device_revoked'
+    | 'pairing_request_created'
+    | 'pairing_requests_changed',
   payload: Record<string, unknown>,
   excludeDeviceId?: string | null
 ): void {
@@ -157,11 +171,15 @@ async function authorizeAccountRequest(
       deviceId: string;
       role: PairingRole;
       revokedAt?: string | null;
+      expiresAt?: Date | null;
     }>();
 
-    if (!device || device.revokedAt) {
+    const isExpired = Boolean(device?.expiresAt && new Date(device.expiresAt).getTime() <= Date.now());
+    if (!device || device.revokedAt || isExpired) {
       res.status(401).json({
-        error: 'Este dispositivo fue desvinculado o el acceso ya no es válido.',
+        error: isExpired
+          ? 'La sesión temporal de este equipo caducó. Vuelve a vincularlo.'
+          : 'Este dispositivo fue desvinculado o el acceso ya no es válido.',
         code: 'DEVICE_REVOKED',
       });
       return null;
@@ -182,9 +200,11 @@ async function authorizeAccountRequest(
   }
 
   // No token provided: allow only if the account has no active linked devices yet
+  const now = new Date();
   const linkedCount = await LinkedDeviceModel.countDocuments({
     accountId: requestedAccountId,
     revokedAt: null,
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
   });
 
   if (linkedCount > 0) {
@@ -253,6 +273,16 @@ async function persistFullState(
               schedules: m.schedules,
               caregiverNotes: m.caregiverNotes,
               active: m.active,
+              frequencyType: m.frequencyType ?? 'daily',
+              daysOfWeek: m.daysOfWeek,
+              intervalDays: m.intervalDays,
+              intervalHours: m.intervalHours,
+              startDateKey: m.startDateKey,
+              maxDailyUnits: m.maxDailyUnits,
+              expirationDate: m.expirationDate,
+              batchNumber: m.batchNumber,
+              refillStatus: m.refillStatus ?? 'none',
+              refillOrderedAt: m.refillOrderedAt ?? null,
             },
           },
           upsert: true,
@@ -287,6 +317,8 @@ async function persistFullState(
               actedBy: l.actedBy,
               snoozedUntilMinutes: l.snoozedUntilMinutes,
               deductedUnits: l.deductedUnits,
+              skipReason: l.skipReason,
+              alarmDismissedAt: l.alarmDismissedAt,
             },
           },
           upsert: true,
@@ -373,6 +405,16 @@ async function loadAccountSnapshot(accountId: string): Promise<{
         schedules: m.schedules ?? [],
         caregiverNotes: m.caregiverNotes ?? '',
         active: m.active ?? true,
+        frequencyType: m.frequencyType ?? 'daily',
+        daysOfWeek: m.daysOfWeek ?? undefined,
+        intervalDays: m.intervalDays ?? undefined,
+        intervalHours: m.intervalHours ?? undefined,
+        startDateKey: m.startDateKey ?? undefined,
+        maxDailyUnits: m.maxDailyUnits ?? undefined,
+        expirationDate: m.expirationDate ?? undefined,
+        batchNumber: m.batchNumber ?? undefined,
+        refillStatus: m.refillStatus ?? 'none',
+        refillOrderedAt: m.refillOrderedAt ?? null,
       })),
       doseLogs: doseLogs.map((l) => ({
         id: l.clientId,
@@ -385,6 +427,8 @@ async function loadAccountSnapshot(accountId: string): Promise<{
         actedBy: l.actedBy,
         snoozedUntilMinutes: l.snoozedUntilMinutes ?? undefined,
         deductedUnits: l.deductedUnits ?? undefined,
+        skipReason: l.skipReason ?? undefined,
+        alarmDismissedAt: l.alarmDismissedAt ?? undefined,
       })),
       activity: activity.map((e) => ({
         id: e.clientId,
@@ -430,9 +474,22 @@ app.get('/api/state', async (req, res) => {
     }
 
     const snapshot = await loadAccountSnapshot(auth.accountId);
+    const sanitizedState =
+      auth.role === 'observer'
+        ? {
+            ...snapshot.state,
+            profile: {
+              ...snapshot.state.profile,
+              caregiverPin: '',
+            },
+          }
+        : snapshot.state;
+
     res.json({
       changed: true,
-      ...snapshot,
+      revision: snapshot.revision,
+      updatedAt: snapshot.updatedAt,
+      state: sanitizedState,
     });
   } catch (err) {
     console.error('[GET /api/state]', err);
@@ -445,6 +502,14 @@ app.put('/api/state', async (req, res) => {
   try {
     const auth = await authorizeAccountRequest(req, res);
     if (!auth) return;
+
+    if (auth.role === 'observer') {
+      res.status(403).json({
+        error: 'El rol observador es de solo lectura y no puede modificar el pastillero.',
+        code: 'READ_ONLY_ROLE',
+      });
+      return;
+    }
 
     const rawBody = req.body as
       | (PillboxState & { state?: PillboxState; baseRevision?: number })
@@ -566,20 +631,31 @@ app.post('/api/pairing/codes', async (req, res) => {
     const auth = await authorizeAccountRequest(req, res);
     if (!auth) return;
 
+    if (auth.isPairedAccount && auth.role !== 'caregiver') {
+      res.status(403).json({
+        error: 'Solo un cuidador puede generar códigos de vinculación.',
+        code: 'FORBIDDEN_ROLE',
+      });
+      return;
+    }
+
     const {
       targetRole = 'patient',
       creatorLabel = 'Dispositivo del cuidador',
       creatorRole = 'caregiver',
+      creatorPlatform = 'web',
       initialState,
     } = req.body as {
       targetRole?: PairingRole;
       creatorLabel?: string;
       creatorRole?: PairingRole;
+      creatorPlatform?: DevicePlatform;
       initialState?: PillboxState;
     };
 
-    const safeTargetRole: PairingRole = targetRole === 'caregiver' ? 'caregiver' : 'patient';
+    const safeTargetRole: PairingRole = isValidPairingRole(targetRole) ? targetRole : 'patient';
     const safeCreatorRole: PairingRole = creatorRole === 'patient' ? 'patient' : 'caregiver';
+    const safeCreatorPlatform: DevicePlatform = creatorPlatform === 'android' ? 'android' : 'web';
 
     let accountId = auth.accountId;
     let creatorDeviceId = auth.deviceId;
@@ -590,6 +666,9 @@ app.post('/api/pairing/codes', async (req, res) => {
           linkToken: string;
           role: PairingRole;
           deviceLabel: string;
+          platform: DevicePlatform;
+          sessionScope: SessionScope;
+          expiresAt: string | null;
           linkedAt: string;
         }
       | undefined;
@@ -618,6 +697,9 @@ app.post('/api/pairing/codes', async (req, res) => {
         deviceId: creatorDeviceId,
         role: safeCreatorRole,
         deviceLabel: safeLabel,
+        platform: safeCreatorPlatform,
+        sessionScope: 'persistent',
+        expiresAt: null,
         tokenHash: hashToken(creatorToken),
         pairedAt: nowIso,
         lastSeenAt: nowIso,
@@ -629,6 +711,9 @@ app.post('/api/pairing/codes', async (req, res) => {
         linkToken: creatorToken,
         role: safeCreatorRole,
         deviceLabel: safeLabel,
+        platform: safeCreatorPlatform,
+        sessionScope: 'persistent',
+        expiresAt: null,
         linkedAt: nowIso,
       };
     }
@@ -665,7 +750,7 @@ app.post('/api/pairing/codes', async (req, res) => {
   }
 });
 
-// Claim a 6-digit pairing code and receive a revocable device Bearer token + synced state
+// Step 1 of 2-step handshake: claim a 6-digit pairing code and wait for caregiver approval
 app.post('/api/pairing/claim', async (req, res) => {
   try {
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
@@ -676,9 +761,16 @@ app.post('/api/pairing/claim', async (req, res) => {
       return;
     }
 
-    const { code: rawCode, deviceLabel } = req.body as {
+    const {
+      code: rawCode,
+      deviceLabel,
+      platform = 'web',
+      sessionScope = 'persistent',
+    } = req.body as {
       code?: string;
       deviceLabel?: string;
+      platform?: DevicePlatform;
+      sessionScope?: SessionScope;
     };
 
     const code = normalizePairingCode(rawCode);
@@ -712,51 +804,566 @@ app.post('/api/pairing/claim', async (req, res) => {
       return;
     }
 
+    const safePlatform: DevicePlatform = platform === 'android' ? 'android' : 'web';
+    const safeScope: SessionScope =
+      safePlatform === 'web' && sessionScope === 'session' ? 'session' : 'persistent';
+    const fallbackLabel = getDefaultDeviceLabel(record.targetRole);
+    const safeLabel = String(deviceLabel ?? '').trim().slice(0, 60) || fallbackLabel;
+
+    const requestId = `req-${crypto.randomBytes(8).toString('hex')}`;
+    const requestSecret = generateLinkToken();
+    const expiresAt = new Date(Date.now() + HANDSHAKE_TTL_MS);
+
+    await PairingRequestModel.create({
+      requestId,
+      accountId: record.accountId,
+      code,
+      requestedRole: record.targetRole,
+      approvedRole: null,
+      deviceLabel: safeLabel,
+      platform: safePlatform,
+      sessionScope: safeScope,
+      origin: 'code',
+      status: 'pending',
+      requestSecretHash: hashToken(requestSecret),
+      expiresAt,
+    });
+
+    broadcastAccountEvent(record.accountId, 'pairing_request_created', {
+      requestId,
+      requestedRole: record.targetRole,
+      deviceLabel: safeLabel,
+      platform: safePlatform,
+      sessionScope: safeScope,
+      origin: 'code',
+      createdAt: now.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+    });
+
+    res.status(202).json({
+      status: 'pending',
+      request: {
+        requestId,
+        requestSecret,
+        requestedRole: record.targetRole,
+        deviceLabel: safeLabel,
+        platform: safePlatform,
+        sessionScope: safeScope,
+        origin: 'code',
+        expiresAt: expiresAt.toISOString(),
+      },
+    });
+  } catch (err) {
+    console.error('[POST /api/pairing/claim]', err);
+    res.status(500).json({ error: 'No se pudo iniciar la solicitud de vinculación.' });
+  }
+});
+
+// Reverse QR flow (WhatsApp Web style) for PC / web browsers waiting to be scanned by caregiver's phone
+app.post('/api/pairing/web-session', async (req, res) => {
+  try {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkClaimRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Demasiadas solicitudes. Espera unos minutos antes de generar otro QR.',
+      });
+      return;
+    }
+
+    const {
+      deviceLabel,
+      platform = 'web',
+      sessionScope = 'session',
+      requestedRole = 'observer',
+    } = req.body as {
+      deviceLabel?: string;
+      platform?: DevicePlatform;
+      sessionScope?: SessionScope;
+      requestedRole?: PairingRole;
+    };
+
+    const safePlatform: DevicePlatform = platform === 'android' ? 'android' : 'web';
+    const safeScope: SessionScope =
+      safePlatform === 'web' && sessionScope === 'session' ? 'session' : 'persistent';
+    const safeRole: PairingRole = isValidPairingRole(requestedRole) ? requestedRole : 'observer';
+    const safeLabel = String(deviceLabel ?? '').trim().slice(0, 60) || 'Navegador en PC';
+
+    const requestId = `req-${crypto.randomBytes(8).toString('hex')}`;
+    const requestSecret = generateLinkToken();
+    const expiresAt = new Date(Date.now() + HANDSHAKE_TTL_MS);
+
+    await PairingRequestModel.create({
+      requestId,
+      accountId: null,
+      code: null,
+      requestedRole: safeRole,
+      approvedRole: null,
+      deviceLabel: safeLabel,
+      platform: safePlatform,
+      sessionScope: safeScope,
+      origin: 'web-qr',
+      status: 'pending',
+      requestSecretHash: hashToken(requestSecret),
+      expiresAt,
+    });
+
+    res.status(201).json({
+      status: 'pending',
+      request: {
+        requestId,
+        requestSecret,
+        requestedRole: safeRole,
+        deviceLabel: safeLabel,
+        platform: safePlatform,
+        sessionScope: safeScope,
+        origin: 'web-qr',
+        expiresAt: expiresAt.toISOString(),
+      },
+    });
+  } catch (err) {
+    console.error('[POST /api/pairing/web-session]', err);
+    res.status(500).json({ error: 'No se pudo generar el código QR de acceso.' });
+  }
+});
+
+// List pending 2-step approval requests for the caregiver's family account
+app.get('/api/pairing/requests', async (req, res) => {
+  try {
+    const auth = await authorizeAccountRequest(req, res);
+    if (!auth) return;
+
+    if (auth.isPairedAccount && auth.role !== 'caregiver') {
+      res.status(403).json({
+        error: 'Solo un cuidador puede consultar las solicitudes de vinculación.',
+        code: 'FORBIDDEN_ROLE',
+      });
+      return;
+    }
+
+    const now = new Date();
+    const pending = await PairingRequestModel.find({
+      accountId: auth.accountId,
+      status: 'pending',
+      expiresAt: { $gt: now },
+    })
+      .sort({ createdAt: -1 })
+      .lean<
+        Array<{
+          requestId: string;
+          accountId: string | null;
+          requestedRole: PairingRole;
+          deviceLabel: string;
+          platform: DevicePlatform;
+          sessionScope: SessionScope;
+          origin: 'code' | 'web-qr';
+          createdAt?: Date;
+          expiresAt: Date;
+        }>
+      >();
+
+    res.json({
+      requests: pending.map((r) => ({
+        requestId: r.requestId,
+        accountId: r.accountId,
+        requestedRole: r.requestedRole,
+        deviceLabel: r.deviceLabel,
+        platform: r.platform ?? 'web',
+        sessionScope: r.sessionScope ?? 'persistent',
+        origin: r.origin ?? 'code',
+        createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : now.toISOString(),
+        expiresAt: new Date(r.expiresAt).toISOString(),
+      })),
+    });
+  } catch (err) {
+    console.error('[GET /api/pairing/requests]', err);
+    res.status(500).json({ error: 'No se pudieron consultar las solicitudes pendientes.' });
+  }
+});
+
+// Poll handshake status (via x-request-secret) OR inspect a scanned web-QR request (caregiver Bearer)
+app.get('/api/pairing/requests/:requestId', async (req, res) => {
+  try {
+    const requestId = String(req.params.requestId ?? '').trim();
+    if (!requestId) {
+      res.status(400).json({ error: 'Falta el identificador de la solicitud.' });
+      return;
+    }
+
+    const requestSecret = req.header('x-request-secret')?.trim();
+
+    if (requestSecret) {
+      const record = await PairingRequestModel.findOne({ requestId }).lean<{
+        requestId: string;
+        accountId: string | null;
+        requestedRole: PairingRole;
+        approvedRole: PairingRole | null;
+        deviceLabel: string;
+        platform: DevicePlatform;
+        sessionScope: SessionScope;
+        status: 'pending' | 'approved' | 'rejected';
+        requestSecretHash: string;
+        issuedDeviceId: string | null;
+        issuedToken: string | null;
+        issuedExpiresAt: Date | null;
+        issuedLinkedAt: string | null;
+        expiresAt: Date;
+      }>();
+
+      if (!record || record.requestSecretHash !== hashToken(requestSecret)) {
+        res.status(404).json({ status: 'expired', error: 'La solicitud caducó o no existe.' });
+        return;
+      }
+
+      if (record.status === 'rejected') {
+        res.json({ status: 'rejected' });
+        return;
+      }
+
+      if (record.status === 'pending') {
+        if (new Date(record.expiresAt).getTime() <= Date.now()) {
+          res.status(404).json({ status: 'expired', error: 'La solicitud de aprobación caducó.' });
+          return;
+        }
+        res.json({
+          status: 'pending',
+          expiresAt: new Date(record.expiresAt).toISOString(),
+        });
+        return;
+      }
+
+      // Approved: atomically consume issuedToken once so it can never be retrieved twice
+      const consumed = await PairingRequestModel.findOneAndUpdate(
+        { requestId, status: 'approved', issuedToken: { $ne: null } },
+        { $set: { issuedToken: null } },
+        { new: false }
+      ).lean<{
+        accountId: string;
+        approvedRole: PairingRole;
+        deviceLabel: string;
+        platform: DevicePlatform;
+        sessionScope: SessionScope;
+        issuedDeviceId: string;
+        issuedToken: string;
+        issuedExpiresAt: Date | null;
+        issuedLinkedAt: string;
+      }>();
+
+      if (!consumed || !consumed.issuedToken || !consumed.accountId) {
+        res.status(410).json({
+          status: 'expired',
+          error: 'Esta aprobación ya fue recogida. Solicita un nuevo código si lo necesitas.',
+        });
+        return;
+      }
+
+      const snapshot = await loadAccountSnapshot(consumed.accountId);
+      const sanitizedState =
+        consumed.approvedRole === 'observer'
+          ? {
+              ...snapshot.state,
+              profile: {
+                ...snapshot.state.profile,
+                caregiverPin: '',
+              },
+            }
+          : snapshot.state;
+
+      res.json({
+        status: 'approved',
+        session: {
+          accountId: consumed.accountId,
+          deviceId: consumed.issuedDeviceId,
+          linkToken: consumed.issuedToken,
+          role: consumed.approvedRole,
+          deviceLabel: consumed.deviceLabel,
+          platform: consumed.platform ?? 'web',
+          sessionScope: consumed.sessionScope ?? 'persistent',
+          expiresAt: consumed.issuedExpiresAt
+            ? new Date(consumed.issuedExpiresAt).toISOString()
+            : null,
+          linkedAt: consumed.issuedLinkedAt,
+        },
+        revision: snapshot.revision,
+        updatedAt: snapshot.updatedAt,
+        state: sanitizedState,
+      });
+      return;
+    }
+
+    // Caregiver inspecting a scanned web-QR approval link (?aprobar=REQUEST_ID)
+    const auth = await authorizeAccountRequest(req, res);
+    if (!auth) return;
+    if (auth.isPairedAccount && auth.role !== 'caregiver') {
+      res.status(403).json({
+        error: 'Solo un cuidador puede aprobar dispositivos.',
+        code: 'FORBIDDEN_ROLE',
+      });
+      return;
+    }
+
+    const record = await PairingRequestModel.findOne({
+      requestId,
+      status: 'pending',
+      expiresAt: { $gt: new Date() },
+    }).lean<{
+      requestId: string;
+      accountId: string | null;
+      requestedRole: PairingRole;
+      deviceLabel: string;
+      platform: DevicePlatform;
+      sessionScope: SessionScope;
+      origin: 'code' | 'web-qr';
+      createdAt?: Date;
+      expiresAt: Date;
+    }>();
+
+    if (!record || (record.accountId && record.accountId !== auth.accountId)) {
+      res.status(404).json({ error: 'Solicitud no encontrada o ya caducada.' });
+      return;
+    }
+
+    res.json({
+      request: {
+        requestId: record.requestId,
+        accountId: record.accountId,
+        requestedRole: record.requestedRole,
+        deviceLabel: record.deviceLabel,
+        platform: record.platform ?? 'web',
+        sessionScope: record.sessionScope ?? 'persistent',
+        origin: record.origin ?? 'web-qr',
+        createdAt: record.createdAt ? new Date(record.createdAt).toISOString() : new Date().toISOString(),
+        expiresAt: new Date(record.expiresAt).toISOString(),
+      },
+    });
+  } catch (err) {
+    console.error('[GET /api/pairing/requests/:requestId]', err);
+    res.status(500).json({ error: 'No se pudo consultar el estado de la solicitud.' });
+  }
+});
+
+// Step 2 of 2-step handshake: caregiver explicitly approves a pending device (can adjust role)
+app.post('/api/pairing/requests/:requestId/approve', async (req, res) => {
+  try {
+    const auth = await authorizeAccountRequest(req, res);
+    if (!auth) return;
+
+    if (auth.isPairedAccount && auth.role !== 'caregiver') {
+      res.status(403).json({
+        error: 'Solo un cuidador puede aprobar solicitudes de vinculación.',
+        code: 'FORBIDDEN_ROLE',
+      });
+      return;
+    }
+
+    const requestId = String(req.params.requestId ?? '').trim();
+    const {
+      role: overrideRole,
+      creatorLabel = 'Dispositivo del cuidador',
+      creatorPlatform = 'web',
+      initialState,
+    } = (req.body ?? {}) as {
+      role?: PairingRole;
+      creatorLabel?: string;
+      creatorPlatform?: DevicePlatform;
+      initialState?: PillboxState;
+    };
+
+    const now = new Date();
+    const pending = await PairingRequestModel.findOne({
+      requestId,
+      status: 'pending',
+      expiresAt: { $gt: now },
+    }).lean<{
+      requestId: string;
+      accountId: string | null;
+      requestedRole: PairingRole;
+      deviceLabel: string;
+      platform: DevicePlatform;
+      sessionScope: SessionScope;
+    }>();
+
+    if (!pending) {
+      res.status(404).json({ error: 'La solicitud ya fue procesada o caducó.' });
+      return;
+    }
+
+    if (pending.accountId && pending.accountId !== auth.accountId) {
+      res.status(403).json({ error: 'Esta solicitud pertenece a otro pastillero.' });
+      return;
+    }
+
+    let accountId = pending.accountId ?? auth.accountId;
+    let creatorSession:
+      | {
+          accountId: string;
+          deviceId: string;
+          linkToken: string;
+          role: PairingRole;
+          deviceLabel: string;
+          platform: DevicePlatform;
+          sessionScope: SessionScope;
+          expiresAt: string | null;
+          linkedAt: string;
+        }
+      | undefined;
+
+    // If caregiver scans a web-QR before their phone had been provisioned as a paired account
+    if (!auth.isPairedAccount && !pending.accountId) {
+      accountId = `fam-${crypto.randomBytes(8).toString('hex')}`;
+      const creatorDeviceId = `dev-${crypto.randomBytes(6).toString('hex')}`;
+      const creatorToken = generateLinkToken();
+      const nowIso = now.toISOString();
+      const safeCreatorPlatform: DevicePlatform = creatorPlatform === 'android' ? 'android' : 'web';
+      const safeCreatorLabel = String(creatorLabel).trim().slice(0, 60) || 'Dispositivo principal';
+
+      if (
+        initialState &&
+        Array.isArray(initialState.medications) &&
+        initialState.profile &&
+        initialState.reminderSettings
+      ) {
+        await persistFullState(accountId, initialState, false);
+      } else {
+        await ensureSeededAccount(accountId);
+      }
+
+      await LinkedDeviceModel.create({
+        accountId,
+        deviceId: creatorDeviceId,
+        role: 'caregiver',
+        deviceLabel: safeCreatorLabel,
+        platform: safeCreatorPlatform,
+        sessionScope: 'persistent',
+        expiresAt: null,
+        tokenHash: hashToken(creatorToken),
+        pairedAt: nowIso,
+        lastSeenAt: nowIso,
+      });
+
+      creatorSession = {
+        accountId,
+        deviceId: creatorDeviceId,
+        linkToken: creatorToken,
+        role: 'caregiver',
+        deviceLabel: safeCreatorLabel,
+        platform: safeCreatorPlatform,
+        sessionScope: 'persistent',
+        expiresAt: null,
+        linkedAt: nowIso,
+      };
+    }
+
+    const approvedRole: PairingRole = isValidPairingRole(overrideRole)
+      ? overrideRole
+      : pending.requestedRole;
     const deviceId = `dev-${crypto.randomBytes(6).toString('hex')}`;
     const linkToken = generateLinkToken();
     const nowIso = now.toISOString();
-    const fallbackLabel =
-      record.targetRole === 'patient' ? 'Teléfono del paciente' : 'Dispositivo del cuidador';
-    const safeLabel = String(deviceLabel ?? '').trim().slice(0, 60) || fallbackLabel;
+    const deviceExpiresAt =
+      pending.sessionScope === 'session' ? new Date(Date.now() + TEMP_SESSION_TTL_MS) : null;
+
+    const updated = await PairingRequestModel.findOneAndUpdate(
+      { requestId, status: 'pending', expiresAt: { $gt: now } },
+      {
+        $set: {
+          accountId,
+          status: 'approved',
+          approvedRole,
+          issuedDeviceId: deviceId,
+          issuedToken: linkToken,
+          issuedExpiresAt: deviceExpiresAt,
+          issuedLinkedAt: nowIso,
+          expiresAt: new Date(Date.now() + 2 * 60 * 1000), // Keep briefly for pickup
+        },
+      },
+      { new: true }
+    );
+
+    if (!updated) {
+      res.status(409).json({ error: 'La solicitud ya fue procesada.' });
+      return;
+    }
 
     await LinkedDeviceModel.create({
-      accountId: record.accountId,
+      accountId,
       deviceId,
-      role: record.targetRole,
-      deviceLabel: safeLabel,
+      role: approvedRole,
+      deviceLabel: pending.deviceLabel,
+      platform: pending.platform ?? 'web',
+      sessionScope: pending.sessionScope ?? 'persistent',
+      expiresAt: deviceExpiresAt,
       tokenHash: hashToken(linkToken),
       pairedAt: nowIso,
       lastSeenAt: nowIso,
     });
 
-    const snapshot = await loadAccountSnapshot(record.accountId);
-
-    broadcastAccountEvent(
-      record.accountId,
-      'device_linked',
-      {
-        deviceId,
-        role: record.targetRole,
-        deviceLabel: safeLabel,
-        pairedAt: nowIso,
-      },
-      deviceId
-    );
+    broadcastAccountEvent(accountId, 'device_linked', {
+      deviceId,
+      role: approvedRole,
+      deviceLabel: pending.deviceLabel,
+      pairedAt: nowIso,
+    });
+    broadcastAccountEvent(accountId, 'pairing_requests_changed', { requestId, status: 'approved' });
 
     res.json({
-      session: {
-        accountId: record.accountId,
+      ok: true,
+      device: {
         deviceId,
-        linkToken,
-        role: record.targetRole,
-        deviceLabel: safeLabel,
-        linkedAt: nowIso,
+        role: approvedRole,
+        deviceLabel: pending.deviceLabel,
+        platform: pending.platform ?? 'web',
+        sessionScope: pending.sessionScope ?? 'persistent',
+        expiresAt: deviceExpiresAt ? deviceExpiresAt.toISOString() : null,
+        pairedAt: nowIso,
+        lastSeenAt: nowIso,
       },
-      ...snapshot,
+      creatorSession,
     });
   } catch (err) {
-    console.error('[POST /api/pairing/claim]', err);
-    res.status(500).json({ error: 'No se pudo completar la vinculación.' });
+    console.error('[POST /api/pairing/requests/:requestId/approve]', err);
+    res.status(500).json({ error: 'No se pudo aprobar el dispositivo.' });
+  }
+});
+
+// Step 2 of 2-step handshake: caregiver rejects a pending device
+app.post('/api/pairing/requests/:requestId/reject', async (req, res) => {
+  try {
+    const auth = await authorizeAccountRequest(req, res);
+    if (!auth) return;
+
+    if (auth.isPairedAccount && auth.role !== 'caregiver') {
+      res.status(403).json({
+        error: 'Solo un cuidador puede rechazar solicitudes de vinculación.',
+        code: 'FORBIDDEN_ROLE',
+      });
+      return;
+    }
+
+    const requestId = String(req.params.requestId ?? '').trim();
+    const updated = await PairingRequestModel.findOneAndUpdate(
+      {
+        requestId,
+        status: 'pending',
+        $or: [{ accountId: auth.accountId }, { accountId: null }],
+      },
+      { $set: { status: 'rejected', issuedToken: null } },
+      { new: true }
+    );
+
+    if (!updated) {
+      res.status(404).json({ error: 'Solicitud no encontrada o ya procesada.' });
+      return;
+    }
+
+    broadcastAccountEvent(auth.accountId, 'pairing_requests_changed', {
+      requestId,
+      status: 'rejected',
+    });
+
+    res.json({ ok: true, requestId });
+  } catch (err) {
+    console.error('[POST /api/pairing/requests/:requestId/reject]', err);
+    res.status(500).json({ error: 'No se pudo rechazar la solicitud.' });
   }
 });
 
@@ -766,9 +1373,11 @@ app.get('/api/pairing/devices', async (req, res) => {
     const auth = await authorizeAccountRequest(req, res);
     if (!auth) return;
 
+    const now = new Date();
     const devices = await LinkedDeviceModel.find({
       accountId: auth.accountId,
       revokedAt: null,
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
     })
       .sort({ pairedAt: 1 })
       .lean<
@@ -776,6 +1385,9 @@ app.get('/api/pairing/devices', async (req, res) => {
           deviceId: string;
           role: PairingRole;
           deviceLabel: string;
+          platform?: DevicePlatform;
+          sessionScope?: SessionScope;
+          expiresAt?: Date | null;
           pairedAt: string;
           lastSeenAt: string;
         }>
@@ -787,6 +1399,9 @@ app.get('/api/pairing/devices', async (req, res) => {
         deviceId: d.deviceId,
         role: d.role,
         deviceLabel: d.deviceLabel,
+        platform: d.platform ?? 'web',
+        sessionScope: d.sessionScope ?? 'persistent',
+        expiresAt: d.expiresAt ? new Date(d.expiresAt).toISOString() : null,
         pairedAt: d.pairedAt,
         lastSeenAt: d.lastSeenAt,
         isCurrentDevice: d.deviceId === auth.deviceId,
@@ -808,6 +1423,18 @@ app.delete('/api/pairing/devices/:deviceId', async (req, res) => {
     if (!targetDeviceId) {
       res.status(400).json({ error: 'Falta el identificador del dispositivo.' });
       return;
+    }
+
+    if (auth.isPairedAccount && auth.role !== 'caregiver') {
+      const isObserverLeavingSelf =
+        auth.role === 'observer' && auth.deviceId !== null && targetDeviceId === auth.deviceId;
+      if (!isObserverLeavingSelf) {
+        res.status(403).json({
+          error: 'Solo un cuidador puede desvincular otros dispositivos.',
+          code: 'FORBIDDEN_ROLE',
+        });
+        return;
+      }
     }
 
     const revokedAt = new Date().toISOString();
@@ -843,17 +1470,19 @@ app.post('/api/devices', async (req, res) => {
     const { token, platform, role } = req.body as {
       token?: string;
       platform?: 'android' | 'web';
-      role?: 'patient' | 'caregiver';
+      role?: PairingRole;
     };
 
-    if (!token || !platform || !role) {
+    const effectiveRole: PairingRole | undefined = auth.role ?? (isValidPairingRole(role) ? role : undefined);
+
+    if (!token || !platform || !effectiveRole) {
       res.status(400).json({ error: 'Faltan campos requeridos: token, platform, role.' });
       return;
     }
 
     await DeviceTokenModel.findOneAndUpdate(
       { accountId: auth.accountId, token },
-      { $set: { accountId: auth.accountId, token, platform, role } },
+      { $set: { accountId: auth.accountId, token, platform, role: effectiveRole } },
       { upsert: true, new: true }
     );
 

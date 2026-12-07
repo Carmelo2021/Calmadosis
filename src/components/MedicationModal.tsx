@@ -1,21 +1,46 @@
-import { useEffect, useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
 import type {
   Medication,
   MedicationFormInput,
+  MedicationFrequencyType,
   MedicationScheduleSlot,
   PillColor,
   PillShape,
 } from '../types/pillbox';
-import { validateMedicationForm } from '../utils/pillboxEngine';
+import {
+  generateIntervalSchedules,
+  getDateKey,
+  validateMedicationForm,
+} from '../utils/pillboxEngine';
+import { detectMedicationInteractions } from '../utils/interactionsEngine';
 import { PILL_COLOR_OPTIONS, PILL_SHAPE_OPTIONS, PillVisual } from './PillVisual';
 
 interface MedicationModalProps {
   open: boolean;
   editingMedication: Medication | null;
+  existingMedications?: Medication[];
   onClose: () => void;
   onSave: (input: MedicationFormInput, existingId?: string) => void;
 }
+
+const WEEKDAYS = [
+  { value: 1, label: 'Lun' },
+  { value: 2, label: 'Mar' },
+  { value: 3, label: 'Mié' },
+  { value: 4, label: 'Jue' },
+  { value: 5, label: 'Vie' },
+  { value: 6, label: 'Sáb' },
+  { value: 0, label: 'Dom' },
+];
+
+const FREQUENCY_OPTIONS: { value: MedicationFrequencyType; label: string }[] = [
+  { value: 'daily', label: 'Todos los días' },
+  { value: 'specific_days', label: 'Días específicos' },
+  { value: 'every_n_days', label: 'Cada N días' },
+  { value: 'interval', label: 'Cada X horas' },
+  { value: 'prn', label: 'Según necesidad (PRN)' },
+];
 
 const DEFAULT_SLOT: MedicationScheduleSlot = {
   id: 'slot-new-1',
@@ -37,6 +62,14 @@ function buildInitialForm(med: Medication | null): MedicationFormInput {
       lowStockDays: 7,
       schedules: [{ ...DEFAULT_SLOT, id: `slot-${Date.now()}` }],
       caregiverNotes: '',
+      frequencyType: 'daily',
+      daysOfWeek: [1, 3, 5],
+      intervalDays: 2,
+      intervalHours: 8,
+      startDateKey: getDateKey(new Date()),
+      maxDailyUnits: 4,
+      expirationDate: '',
+      batchNumber: '',
     };
   }
   return {
@@ -51,12 +84,21 @@ function buildInitialForm(med: Medication | null): MedicationFormInput {
     lowStockDays: med.lowStockDays,
     schedules: med.schedules.map((s) => ({ ...s })),
     caregiverNotes: med.caregiverNotes,
+    frequencyType: med.frequencyType ?? 'daily',
+    daysOfWeek: med.daysOfWeek ?? [1, 3, 5],
+    intervalDays: med.intervalDays ?? 2,
+    intervalHours: med.intervalHours ?? 8,
+    startDateKey: med.startDateKey ?? getDateKey(new Date()),
+    maxDailyUnits: med.maxDailyUnits ?? 4,
+    expirationDate: med.expirationDate ?? '',
+    batchNumber: med.batchNumber ?? '',
   };
 }
 
 export function MedicationModal({
   open,
   editingMedication,
+  existingMedications = [],
   onClose,
   onSave,
 }: MedicationModalProps) {
@@ -74,7 +116,41 @@ export function MedicationModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, editingMedication, onClose]);
 
+  const liveInteractions = useMemo(() => {
+    if (!form.name.trim()) return [];
+    const candidate = {
+      id: editingMedication?.id ?? '__draft__',
+      name: form.name.trim(),
+      active: true,
+    };
+    const others = existingMedications.filter((m) => m.id !== editingMedication?.id);
+    return detectMedicationInteractions([...others, candidate]).filter((w) =>
+      w.medications.some((n) => n.toLowerCase() === candidate.name.toLowerCase())
+    );
+  }, [form.name, existingMedications, editingMedication?.id]);
+
   if (!open) return null;
+
+  const freq = form.frequencyType ?? 'daily';
+
+  const toggleWeekday = (dayVal: number) => {
+    const current = form.daysOfWeek ?? [];
+    const next = current.includes(dayVal)
+      ? current.filter((d) => d !== dayVal)
+      : [...current, dayVal];
+    setForm({ ...form, daysOfWeek: next });
+  };
+
+  const applyIntervalPreset = (hours: number) => {
+    const firstTime = form.schedules[0]?.time || '08:00';
+    const firstCue = form.schedules[0]?.cue || '';
+    setForm({
+      ...form,
+      frequencyType: 'interval',
+      intervalHours: hours,
+      schedules: generateIntervalSchedules(firstTime, hours, firstCue),
+    });
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,10 +167,21 @@ export function MedicationModal({
         dosageLabel: form.dosageLabel.trim(),
         unitName: form.unitName.trim() || 'pastillas',
         caregiverNotes: form.caregiverNotes.trim(),
-        schedules: form.schedules.map((slot) => ({
-          ...slot,
-          cue: slot.cue.trim(),
-        })),
+        frequencyType: freq,
+        daysOfWeek: freq === 'specific_days' ? form.daysOfWeek : undefined,
+        intervalDays: freq === 'every_n_days' ? form.intervalDays : undefined,
+        intervalHours: freq === 'interval' ? form.intervalHours : undefined,
+        startDateKey: freq === 'every_n_days' ? form.startDateKey || getDateKey(new Date()) : undefined,
+        maxDailyUnits: freq === 'prn' ? form.maxDailyUnits : undefined,
+        expirationDate: form.expirationDate?.trim() || undefined,
+        batchNumber: form.batchNumber?.trim() || undefined,
+        schedules:
+          freq === 'prn'
+            ? []
+            : form.schedules.map((slot) => ({
+                ...slot,
+                cue: slot.cue.trim(),
+              })),
       },
       editingMedication?.id
     );
@@ -307,75 +394,252 @@ export function MedicationModal({
             </div>
           </div>
 
-          {/* Schedule Slots */}
-          <div className="border-t border-slate-100 pt-5">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900">Horarios y guía amigable</h3>
-                <p className="text-xs text-slate-500">
-                  El paciente verá únicamente la hora y la indicación sencilla.
-                </p>
+          {/* Live Drug Interaction Preview */}
+          {liveInteractions.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-2xl border border-amber-300 bg-amber-50 p-4 space-y-2"
+            >
+              <p className="flex items-center gap-2 text-xs font-bold text-amber-950">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                <span>
+                  Posible interacción o precaución detectada ({liveInteractions.length})
+                </span>
+              </p>
+              <ul className="space-y-1.5 text-xs text-amber-900">
+                {liveInteractions.map((w) => (
+                  <li key={w.id}>
+                    <strong>{w.title}:</strong> {w.recommendation}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-[11px] text-amber-800">
+                Aviso informativo: confirmar siempre con el médico tratante.
+              </p>
+            </div>
+          )}
+
+          {/* Frequency & Schedule Slots */}
+          <div className="border-t border-slate-100 pt-5 space-y-4">
+            <div>
+              <span className="block text-sm font-semibold text-slate-900">Frecuencia de toma</span>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {FREQUENCY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      if (opt.value === 'interval') {
+                        applyIntervalPreset(form.intervalHours ?? 8);
+                      } else {
+                        setForm((prev) => ({
+                          ...prev,
+                          frequencyType: opt.value,
+                          schedules:
+                            opt.value !== 'prn' && prev.schedules.length === 0
+                              ? [{ ...DEFAULT_SLOT, id: `slot-${Date.now()}` }]
+                              : prev.schedules,
+                        }));
+                      }
+                    }}
+                    className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      freq === opt.value
+                        ? 'border-teal-600 bg-teal-50 text-teal-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
-              <button
-                type="button"
-                onClick={addScheduleSlot}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-50 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>Añadir horario</span>
-              </button>
             </div>
 
-            {errors.schedules && (
-              <p role="alert" className="mt-2 text-xs font-medium text-rose-700">
-                {errors.schedules}
-              </p>
+            {freq === 'specific_days' && (
+              <div>
+                <span className="block text-xs font-semibold text-slate-700">
+                  Selecciona los días de la semana
+                </span>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {WEEKDAYS.map((day) => {
+                    const selected = (form.daysOfWeek ?? []).includes(day.value);
+                    return (
+                      <button
+                        key={day.value}
+                        type="button"
+                        onClick={() => toggleWeekday(day.value)}
+                        className={`min-h-[38px] min-w-[44px] rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-teal-600 bg-teal-700 text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {day.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {errors.daysOfWeek && (
+                  <p role="alert" className="mt-1 text-xs font-medium text-rose-700">
+                    {errors.daysOfWeek}
+                  </p>
+                )}
+              </div>
             )}
 
-            <div className="mt-3 space-y-3">
-              {form.schedules.map((slot, index) => (
-                <div
-                  key={slot.id}
-                  className="flex flex-col gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3 sm:flex-row sm:items-center"
-                >
-                  <div className="sm:w-32">
-                    <label htmlFor={`slot-time-${slot.id}`} className="sr-only">
-                      Hora de toma {index + 1}
-                    </label>
-                    <input
-                      id={`slot-time-${slot.id}`}
-                      type="time"
-                      value={slot.time}
-                      onChange={(e) => updateSlot(slot.id, 'time', e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900"
-                    />
-                  </div>
-                  <div className="flex-1">
-                    <label htmlFor={`slot-cue-${slot.id}`} className="sr-only">
-                      Indicación amigable {index + 1}
-                    </label>
-                    <input
-                      id={`slot-cue-${slot.id}`}
-                      type="text"
-                      value={slot.cue}
-                      onChange={(e) => updateSlot(slot.id, 'cue', e.target.value)}
-                      placeholder="Ej. Con el desayuno / Con la cena"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400"
-                    />
-                  </div>
-                  {form.schedules.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeSlot(slot.id)}
-                      aria-label={`Eliminar horario ${slot.time}`}
-                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  )}
+            {freq === 'every_n_days' && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="med-interval-days" className="block text-xs font-semibold text-slate-700">
+                    Repetir cada (días)
+                  </label>
+                  <input
+                    id="med-interval-days"
+                    type="number"
+                    min={2}
+                    max={30}
+                    value={form.intervalDays ?? 2}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        intervalDays: Number.parseInt(e.target.value, 10) || 2,
+                      })
+                    }
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900"
+                  />
                 </div>
-              ))}
-            </div>
+                <div>
+                  <label htmlFor="med-start-date" className="block text-xs font-semibold text-slate-700">
+                    Fecha de inicio
+                  </label>
+                  <input
+                    id="med-start-date"
+                    type="date"
+                    value={form.startDateKey ?? getDateKey(new Date())}
+                    onChange={(e) => setForm({ ...form, startDateKey: e.target.value })}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+            )}
+
+            {freq === 'interval' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-700">Intervalo automático:</span>
+                {[6, 8, 12].map((hrs) => (
+                  <button
+                    key={hrs}
+                    type="button"
+                    onClick={() => applyIntervalPreset(hrs)}
+                    className={`min-h-[36px] rounded-xl border px-3 py-1 font-mono text-xs font-semibold cursor-pointer ${
+                      (form.intervalHours ?? 8) === hrs
+                        ? 'border-teal-600 bg-teal-50 text-teal-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Cada {hrs} h
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {freq === 'prn' ? (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+                <p className="text-xs text-slate-600">
+                  Los medicamentos <strong>según necesidad (PRN)</strong> no generan alarmas fijas y
+                  no penalizan la adherencia diaria, pero incluyen un tope máximo diario de
+                  seguridad.
+                </p>
+                <div className="max-w-xs">
+                  <label htmlFor="med-max-daily" className="block text-xs font-semibold text-slate-700">
+                    Tope máximo diario ({form.unitName})
+                  </label>
+                  <input
+                    id="med-max-daily"
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={form.maxDailyUnits ?? 4}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        maxDailyUnits: Number.parseInt(e.target.value, 10) || 1,
+                      })
+                    }
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">Horarios y guía amigable</h3>
+                    <p className="text-xs text-slate-500">
+                      El paciente verá únicamente la hora y la indicación sencilla.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={addScheduleSlot}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-50 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    <span>Añadir horario</span>
+                  </button>
+                </div>
+
+                {errors.schedules && (
+                  <p role="alert" className="mt-2 text-xs font-medium text-rose-700">
+                    {errors.schedules}
+                  </p>
+                )}
+
+                <div className="space-y-3">
+                  {form.schedules.map((slot, index) => (
+                    <div
+                      key={slot.id}
+                      className="flex flex-col gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3 sm:flex-row sm:items-center"
+                    >
+                      <div className="sm:w-32">
+                        <label htmlFor={`slot-time-${slot.id}`} className="sr-only">
+                          Hora de toma {index + 1}
+                        </label>
+                        <input
+                          id={`slot-time-${slot.id}`}
+                          type="time"
+                          value={slot.time}
+                          onChange={(e) => updateSlot(slot.id, 'time', e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900"
+                        />
+                      </div>
+                      <div className="flex-1">
+                        <label htmlFor={`slot-cue-${slot.id}`} className="sr-only">
+                          Indicación amigable {index + 1}
+                        </label>
+                        <input
+                          id={`slot-cue-${slot.id}`}
+                          type="text"
+                          value={slot.cue}
+                          onChange={(e) => updateSlot(slot.id, 'cue', e.target.value)}
+                          placeholder="Ej. Con el desayuno / Con la cena"
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                        />
+                      </div>
+                      {form.schedules.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeSlot(slot.id)}
+                          aria-label={`Eliminar horario ${slot.time}`}
+                          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
 
           {/* Stock & Caregiver Notes (never shown to patient) */}
@@ -425,6 +689,34 @@ export function MedicationModal({
                   {errors.lowStockDays}
                 </p>
               )}
+            </div>
+
+            <div>
+              <label htmlFor="med-expiration" className="block text-sm font-medium text-slate-700">
+                Fecha de vencimiento (opcional)
+              </label>
+              <input
+                id="med-expiration"
+                type="date"
+                value={form.expirationDate ?? ''}
+                onChange={(e) => setForm({ ...form, expirationDate: e.target.value })}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="med-batch" className="block text-sm font-medium text-slate-700">
+                Lote / caja (opcional)
+              </label>
+              <input
+                id="med-batch"
+                type="text"
+                maxLength={32}
+                value={form.batchNumber ?? ''}
+                onChange={(e) => setForm({ ...form, batchNumber: e.target.value })}
+                placeholder="Ej. L-2026B"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400"
+              />
             </div>
 
             <div className="sm:col-span-2">

@@ -16,6 +16,15 @@ export interface MedicationScheduleSlot {
   cue: string; // Friendly patient cue e.g. "Con el desayuno"
 }
 
+export type MedicationFrequencyType =
+  | 'daily'
+  | 'specific_days'
+  | 'every_n_days'
+  | 'interval'
+  | 'prn';
+
+export type RefillStatus = 'none' | 'ordered';
+
 export interface Medication {
   id: string;
   name: string;
@@ -30,6 +39,18 @@ export interface Medication {
   schedules: MedicationScheduleSlot[];
   caregiverNotes: string; // Only visible in Caregiver view
   active: boolean;
+  // Complex scheduling (defaults to 'daily' when omitted)
+  frequencyType?: MedicationFrequencyType;
+  daysOfWeek?: number[]; // 0 (Dom) .. 6 (Sáb) for 'specific_days'
+  intervalDays?: number; // e.g. 2 for alternate days ('every_n_days')
+  intervalHours?: number; // e.g. 6, 8, 12 for 'interval'
+  startDateKey?: string; // YYYY-MM-DD anchor for 'every_n_days'
+  maxDailyUnits?: number; // Safety cap for 'prn'
+  // Inventory & refills
+  expirationDate?: string; // YYYY-MM-DD
+  batchNumber?: string;
+  refillStatus?: RefillStatus;
+  refillOrderedAt?: string | null;
 }
 
 export type DoseActionStatus = 'taken' | 'skipped' | 'snoozed';
@@ -45,9 +66,18 @@ export interface DoseLogEntry {
   actedBy: 'patient' | 'caregiver';
   snoozedUntilMinutes?: number; // Minutes since midnight when snooze ends
   deductedUnits?: number; // Actual stock units deducted when marked taken
+  skipReason?: string; // Optional reason when marked skipped
+  alarmDismissedAt?: string; // ISO timestamp if patient silenced alarm without taking
 }
 
-export type HistoryEventType = 'taken' | 'skipped' | 'snoozed' | 'restock' | 'reminder_sent';
+export type HistoryEventType =
+  | 'taken'
+  | 'skipped'
+  | 'snoozed'
+  | 'restock'
+  | 'reminder_sent'
+  | 'alarm_dismissed'
+  | 'stock_adjusted';
 
 export interface ActivityEvent {
   id: string;
@@ -65,6 +95,9 @@ export interface ReminderSettings {
   escalationMinutes: number; // 30 | 45 | 60
   soundEnabled: boolean;
   preReminderMinutes: number; // Window before scheduled time where dose becomes "due"
+  criticalAlertsEnabled?: boolean; // Bypass silent/DND + repeat follow-up alarms
+  repeatAlarmMinutes?: number; // 10 | 15 repeat interval while unconfirmed
+  notifyObserversOnMissed?: boolean; // Escalate to observers if unresolved after caregiver window
 }
 
 export interface ProfileSettings {
@@ -105,7 +138,7 @@ export interface StockProjection {
 
 export type SmartAlertSeverity = 'critical' | 'warning' | 'info';
 
-export type SmartAlertCategory = 'stock' | 'overdue' | 'snoozed';
+export type SmartAlertCategory = 'stock' | 'overdue' | 'snoozed' | 'expiry' | 'alarm_dismissed';
 
 export interface SmartAlert {
   id: string;
@@ -116,6 +149,26 @@ export interface SmartAlert {
   title: string;
   description: string;
   actionLabel: string;
+  escalateToObservers?: boolean;
+}
+
+export type InteractionSeverity = 'high' | 'moderate' | 'food';
+
+export interface DrugInteractionWarning {
+  id: string;
+  severity: InteractionSeverity;
+  medications: string[];
+  title: string;
+  description: string;
+  recommendation: string;
+}
+
+export interface PharmacyRefillItem {
+  medication: Medication;
+  daysRemaining: number;
+  depletionDateLabel: string;
+  reason: 'critical_stock' | 'low_stock' | 'expired' | 'expiring_soon';
+  suggestedOrderUnits: number;
 }
 
 export interface DailyAdherencePoint {
@@ -138,6 +191,14 @@ export interface MedicationFormInput {
   lowStockDays: number;
   schedules: MedicationScheduleSlot[];
   caregiverNotes: string;
+  frequencyType?: MedicationFrequencyType;
+  daysOfWeek?: number[];
+  intervalDays?: number;
+  intervalHours?: number;
+  startDateKey?: string;
+  maxDailyUnits?: number;
+  expirationDate?: string;
+  batchNumber?: string;
 }
 
 export interface PillboxState {
@@ -148,12 +209,19 @@ export interface PillboxState {
   profile: ProfileSettings;
 }
 
-export type PairingRole = 'patient' | 'caregiver';
+export type PairingRole = 'patient' | 'caregiver' | 'observer';
+
+export type DevicePlatform = 'android' | 'web';
+
+export type SessionScope = 'persistent' | 'session';
 
 export interface LinkedDeviceInfo {
   deviceId: string;
   role: PairingRole;
   deviceLabel: string;
+  platform?: DevicePlatform;
+  sessionScope?: SessionScope;
+  expiresAt?: string | null;
   pairedAt: string;
   lastSeenAt: string;
   isCurrentDevice?: boolean;
@@ -165,6 +233,9 @@ export interface PairingSession {
   linkToken: string;
   role: PairingRole;
   deviceLabel: string;
+  platform?: DevicePlatform;
+  sessionScope?: SessionScope;
+  expiresAt?: string | null;
   linkedAt: string;
   mode: 'remote' | 'local-demo';
 }
@@ -174,6 +245,30 @@ export interface PairingCodeChallenge {
   targetRole: PairingRole;
   expiresAt: string; // ISO timestamp
   accountId: string;
+  mode: 'remote' | 'local-demo';
+}
+
+export interface PendingPairingRequest {
+  requestId: string;
+  accountId: string | null;
+  requestedRole: PairingRole;
+  deviceLabel: string;
+  platform: DevicePlatform;
+  sessionScope: SessionScope;
+  origin: 'code' | 'web-qr';
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface ActivePairingRequestTicket {
+  requestId: string;
+  requestSecret: string;
+  requestedRole: PairingRole;
+  deviceLabel: string;
+  platform: DevicePlatform;
+  sessionScope: SessionScope;
+  origin: 'code' | 'web-qr';
+  expiresAt: string;
   mode: 'remote' | 'local-demo';
 }
 

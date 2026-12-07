@@ -1,4 +1,70 @@
-import type { ActivityEvent, DoseLogEntry, PillboxState } from '../types/pillbox';
+import type {
+  ActivityEvent,
+  DevicePlatform,
+  DoseLogEntry,
+  PairingRole,
+  PillboxState,
+  SessionScope,
+} from '../types/pillbox';
+
+export interface RolePermissions {
+  canEditPillbox: boolean;
+  canRecordDose: boolean;
+  canManageDevices: boolean;
+  isReadOnly: boolean;
+}
+
+export function isValidPairingRole(raw: unknown): raw is PairingRole {
+  return raw === 'patient' || raw === 'caregiver' || raw === 'observer';
+}
+
+export function getPairingRoleLabel(role: PairingRole): string {
+  switch (role) {
+    case 'patient':
+      return 'Paciente';
+    case 'caregiver':
+      return 'Cuidador';
+    case 'observer':
+      return 'Observador';
+  }
+}
+
+export function getDefaultDeviceLabel(role: PairingRole): string {
+  switch (role) {
+    case 'patient':
+      return 'Teléfono del paciente';
+    case 'observer':
+      return 'Dispositivo observador';
+    case 'caregiver':
+      return 'Dispositivo del cuidador';
+  }
+}
+
+export function getRolePermissions(role: PairingRole | null | undefined): RolePermissions {
+  if (role === 'observer') {
+    return {
+      canEditPillbox: false,
+      canRecordDose: false,
+      canManageDevices: false,
+      isReadOnly: true,
+    };
+  }
+  if (role === 'patient') {
+    return {
+      canEditPillbox: false,
+      canRecordDose: true,
+      canManageDevices: false,
+      isReadOnly: false,
+    };
+  }
+  // 'caregiver' or unpaired local mode
+  return {
+    canEditPillbox: true,
+    canRecordDose: true,
+    canManageDevices: true,
+    isReadOnly: false,
+  };
+}
 
 export function normalizePairingCode(raw: string): string {
   return raw.replace(/\D/g, '').slice(0, 6);
@@ -14,6 +80,47 @@ export function formatPairingCode(raw: string): string {
   return `${digits.slice(0, 3)}-${digits.slice(3)}`;
 }
 
+export function getSessionScopeLabel(scope: SessionScope | undefined): string {
+  return scope === 'session' ? 'Solo esta sesión' : 'Permanente';
+}
+
+export function detectDeviceLabelFromUserAgent(
+  userAgent: string,
+  isNativeAndroid = false
+): string {
+  if (isNativeAndroid) return 'App Android';
+  const ua = userAgent || '';
+  const browser = /Edg\//i.test(ua)
+    ? 'Edge'
+    : /OPR\//i.test(ua)
+      ? 'Opera'
+      : /Firefox\//i.test(ua)
+        ? 'Firefox'
+        : /Chrome\//i.test(ua) && !/Chromium/i.test(ua)
+          ? 'Chrome'
+          : /Safari\//i.test(ua) && !/Chrome/i.test(ua)
+            ? 'Safari'
+            : 'Navegador';
+
+  const os = /Android/i.test(ua)
+    ? 'Android'
+    : /iPhone|iPad|iPod/i.test(ua)
+      ? 'iOS'
+      : /Windows/i.test(ua)
+        ? 'Windows'
+        : /Macintosh|Mac OS X/i.test(ua)
+          ? 'Mac'
+          : /Linux/i.test(ua)
+            ? 'Linux'
+            : 'PC';
+
+  return `${browser} en ${os}`;
+}
+
+export function detectDevicePlatform(isNativeAndroid = false): DevicePlatform {
+  return isNativeAndroid ? 'android' : 'web';
+}
+
 export function buildPairingShareUrl(origin: string, pathname: string, code: string): string {
   const cleanCode = normalizePairingCode(code);
   const base = `${origin.replace(/\/+$/, '')}${pathname || '/'}`;
@@ -27,6 +134,28 @@ export function extractPairingCodeFromSearch(search: string): string | null {
     if (!raw) return null;
     const clean = normalizePairingCode(raw);
     return clean.length === 6 ? clean : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildPairingApprovalUrl(
+  origin: string,
+  pathname: string,
+  requestId: string
+): string {
+  const cleanId = requestId.trim();
+  const base = `${origin.replace(/\/+$/, '')}${pathname || '/'}`;
+  return `${base}?aprobar=${encodeURIComponent(cleanId)}`;
+}
+
+export function extractApprovalRequestIdFromSearch(search: string): string | null {
+  try {
+    const params = new URLSearchParams(search);
+    const raw = params.get('aprobar') ?? params.get('approve');
+    if (!raw) return null;
+    const clean = raw.trim();
+    return /^req-[a-zA-Z0-9_-]{6,64}$/.test(clean) ? clean : null;
   } catch {
     return null;
   }

@@ -1,15 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildPairingApprovalUrl,
   buildPairingShareUrl,
+  detectDeviceLabelFromUserAgent,
+  extractApprovalRequestIdFromSearch,
   extractPairingCodeFromSearch,
   formatCountdown,
   formatPairingCode,
   formatRelativeSyncTime,
+  getDefaultDeviceLabel,
+  getPairingRoleLabel,
+  getRolePermissions,
+  getSessionScopeLabel,
   isValidPairingCode,
+  isValidPairingRole,
   mergePillboxStates,
   normalizePairingCode,
 } from './pairingUtils';
+import { buildQrSvgPath, generateQrMatrix } from './qrCode';
 import { createSeedState } from '../data/seedData';
 import { markDoseTaken } from './pillboxEngine';
 
@@ -75,4 +84,98 @@ test('mergePillboxStates preserves concurrent patient dose confirmation without 
   assert.equal(takenLog?.status, 'taken');
   assert.equal(losartan.stock, initial.medications[0].stock - 1);
   assert.ok(merged.activity.some((e) => e.type === 'taken' && e.medicationId === 'med-losartan'));
+});
+
+test('observer role validation, labels, and read-only RBAC permissions work accurately', () => {
+  assert.equal(isValidPairingRole('observer'), true);
+  assert.equal(isValidPairingRole('caregiver'), true);
+  assert.equal(isValidPairingRole('patient'), true);
+  assert.equal(isValidPairingRole('admin'), false);
+  assert.equal(isValidPairingRole(null), false);
+
+  assert.equal(getPairingRoleLabel('observer'), 'Observador');
+  assert.equal(getPairingRoleLabel('caregiver'), 'Cuidador');
+  assert.equal(getPairingRoleLabel('patient'), 'Paciente');
+  assert.equal(getDefaultDeviceLabel('observer'), 'Dispositivo observador');
+
+  const observerPerms = getRolePermissions('observer');
+  assert.deepEqual(observerPerms, {
+    canEditPillbox: false,
+    canRecordDose: false,
+    canManageDevices: false,
+    isReadOnly: true,
+  });
+
+  const patientPerms = getRolePermissions('patient');
+  assert.deepEqual(patientPerms, {
+    canEditPillbox: false,
+    canRecordDose: true,
+    canManageDevices: false,
+    isReadOnly: false,
+  });
+
+  const caregiverPerms = getRolePermissions('caregiver');
+  assert.deepEqual(caregiverPerms, {
+    canEditPillbox: true,
+    canRecordDose: true,
+    canManageDevices: true,
+    isReadOnly: false,
+  });
+});
+
+test('approval URL roundtrip, PC device detection, and session scope labels work cleanly', () => {
+  const url = buildPairingApprovalUrl('https://calmadosis.onrender.com/', '/', 'req-abcdef123456');
+  assert.equal(url, 'https://calmadosis.onrender.com/?aprobar=req-abcdef123456');
+  const parsed = new URL(url);
+  assert.equal(extractApprovalRequestIdFromSearch(parsed.search), 'req-abcdef123456');
+  assert.equal(extractApprovalRequestIdFromSearch('?aprobar=invalid'), null);
+
+  assert.equal(
+    detectDeviceLabelFromUserAgent(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36',
+      false
+    ),
+    'Chrome en Windows'
+  );
+  assert.equal(
+    detectDeviceLabelFromUserAgent(
+      'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0',
+      false
+    ),
+    'Firefox en Linux'
+  );
+  assert.equal(
+    detectDeviceLabelFromUserAgent('Mozilla/5.0', true),
+    'App Android'
+  );
+  assert.equal(getSessionScopeLabel('session'), 'Solo esta sesión');
+  assert.equal(getSessionScopeLabel('persistent'), 'Permanente');
+});
+
+test('ISO-18004 QR code encoder builds valid finder patterns, timing, and SVG path for pairing URLs', () => {
+  const shareUrl = 'https://calmadosis.onrender.com/?vincular=482917';
+  const qr = generateQrMatrix(shareUrl);
+  assert.ok(qr.version >= 2 && qr.version <= 5);
+  assert.equal(qr.size, 17 + qr.version * 4);
+
+  // Verify 7x7 top-left finder pattern border and 3x3 dark center
+  for (let i = 0; i < 7; i++) {
+    assert.equal(qr.modules[0][i], true);
+    assert.equal(qr.modules[6][i], true);
+    assert.equal(qr.modules[i][0], true);
+    assert.equal(qr.modules[i][6], true);
+  }
+  assert.equal(qr.modules[3][3], true);
+  // White separator around top-left finder
+  assert.equal(qr.modules[7][0], false);
+  assert.equal(qr.modules[0][7], false);
+  // Timing pattern alternation on row 6
+  assert.equal(qr.modules[6][8], true);
+  assert.equal(qr.modules[6][9], false);
+  // Mandatory dark module at (4*version + 9, 8)
+  assert.equal(qr.modules[4 * qr.version + 9][8], true);
+
+  const svg = buildQrSvgPath('https://calmadosis.onrender.com/?aprobar=req-1234567890abcdef', 4);
+  assert.ok(svg.viewBoxSize > qr.size);
+  assert.ok(svg.path.startsWith('M') && svg.path.includes('h1v1h-1z'));
 });

@@ -2,7 +2,8 @@ import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import type { Medication } from '../types/pillbox';
+import type { Medication, ReminderSettings } from '../types/pillbox';
+import { getDateKey, isMedicationScheduledOnDate } from '../utils/pillboxEngine';
 
 export function isAndroidNative(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -41,12 +42,38 @@ export function speakFriendlyText(text: string): void {
 }
 
 /**
- * Schedules daily Android local notifications for active medications.
- * Safe no-op on Web.
+ * Browser / OS notification for caregivers and observers on PC or mobile web
+ * when a dose becomes overdue or an alarm was silenced by the patient.
+ */
+export async function notifyCaregiverInBrowser(title: string, body: string): Promise<void> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  try {
+    if (Notification.permission === 'granted') {
+      new Notification(title, { body, tag: `calmadosis-${title}` });
+      return;
+    }
+    if (Notification.permission === 'default') {
+      const result = await Notification.requestPermission();
+      if (result === 'granted') {
+        new Notification(title, { body, tag: `calmadosis-${title}` });
+      }
+    }
+  } catch {
+    // Ignore unsupported browser notification environments
+  }
+}
+
+/**
+ * Schedules Android local notifications for active medications, including:
+ * - Critical high-priority channel (importance 5, loud alarm/vibration, bypasses quiet channels)
+ * - Direct notification action buttons ("Ya la tomé" / "Posponer")
+ * - Persistent repeat follow-up reminders (+repeatAlarmMinutes) if the patient forgets or dismisses the first alert
  */
 export async function scheduleDailyDoseNotifications(
   medications: Medication[],
-  patientName: string
+  patientName: string,
+  settings?: ReminderSettings,
+  takenKeysToday: Set<string> = new Set()
 ): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
 
@@ -62,41 +89,21 @@ export async function scheduleDailyDoseNotifications(
       await LocalNotifications.cancel({ notifications: pending.notifications });
     }
 
-    const notifications: Array<{
-      id: number;
-      title: string;
-      body: string;
-      schedule: { on: { hour: number; minute: number }; repeats: boolean; allowWhileIdle: boolean };
-      channelId: string;
-      extra: { medicationId: string; scheduleId: string };
-    }> = [];
+    const useCritical = settings?.criticalAlertsEnabled !== false;
+    const repeatMins = settings?.repeatAlarmMinutes ?? 10;
+    const channelId = useCritical ? 'calmadosis_critical' : 'calmadosis_doses';
 
-    let notifId = 1000;
-    for (const med of medications) {
-      if (!med.active) continue;
-      for (const slot of med.schedules) {
-        const [hourStr, minStr] = slot.time.split(':');
-        const hour = Number.parseInt(hourStr ?? '8', 10);
-        const minute = Number.parseInt(minStr ?? '0', 10);
-        if (Number.isNaN(hour) || Number.isNaN(minute)) continue;
-
-        notifications.push({
-          id: notifId++,
-          title: `Es momento de tu ${med.name}`,
-          body: `${patientName}, toca ${med.dosageLabel}${slot.cue ? ` · ${slot.cue}` : ''}.`,
-          schedule: {
-            on: { hour, minute },
-            repeats: true,
-            allowWhileIdle: true,
-          },
-          channelId: 'calmadosis_doses',
-          extra: {
-            medicationId: med.id,
-            scheduleId: slot.id,
-          },
-        });
-      }
-    }
+    await LocalNotifications.registerActionTypes({
+      types: [
+        {
+          id: 'DOSE_ACTIONS',
+          actions: [
+            { id: 'TAKE_DOSE', title: 'Ya la tomé' },
+            { id: 'SNOOZE_DOSE', title: 'Posponer' },
+          ],
+        },
+      ],
+    });
 
     if (isAndroidNative()) {
       await LocalNotifications.createChannel({
@@ -107,6 +114,86 @@ export async function scheduleDailyDoseNotifications(
         visibility: 1,
         vibration: true,
       });
+
+      await LocalNotifications.createChannel({
+        id: 'calmadosis_critical',
+        name: 'Alertas críticas de medicación',
+        description:
+          'Recordatorios prioritarios que insisten hasta confirmar la toma (pueden saltar No Molestar en Android)',
+        importance: 5,
+        visibility: 1,
+        vibration: true,
+        sound: 'beep.wav',
+      });
+    }
+
+    const todayKey = getDateKey(new Date());
+    const notifications: Array<{
+      id: number;
+      title: string;
+      body: string;
+      schedule: { on: { hour: number; minute: number }; repeats: boolean; allowWhileIdle: boolean };
+      channelId: string;
+      actionTypeId: string;
+      ongoing?: boolean;
+      extra: { medicationId: string; scheduleId: string; isFollowUp?: boolean };
+    }> = [];
+
+    let notifId = 1000;
+    for (const med of medications) {
+      if (!isMedicationScheduledOnDate(med, todayKey)) continue;
+
+      for (const slot of med.schedules) {
+        const [hourStr, minStr] = slot.time.split(':');
+        const hour = Number.parseInt(hourStr ?? '8', 10);
+        const minute = Number.parseInt(minStr ?? '0', 10);
+        if (Number.isNaN(hour) || Number.isNaN(minute)) continue;
+
+        const doseKey = `${med.id}::${slot.id}`;
+        const alreadyTakenToday = takenKeysToday.has(doseKey);
+
+        notifications.push({
+          id: notifId++,
+          title: `Es momento de tu ${med.name}`,
+          body: `${patientName}, toca ${med.dosageLabel}${slot.cue ? ` · ${slot.cue}` : ''}.`,
+          schedule: {
+            on: { hour, minute },
+            repeats: (med.frequencyType ?? 'daily') === 'daily',
+            allowWhileIdle: true,
+          },
+          channelId,
+          actionTypeId: 'DOSE_ACTIONS',
+          extra: {
+            medicationId: med.id,
+            scheduleId: slot.id,
+          },
+        });
+
+        // Persistent follow-up reminders if critical alerts are active and today's dose isn't taken yet
+        if (useCritical && !alreadyTakenToday && repeatMins >= 5) {
+          for (const step of [1, 2]) {
+            const totalMins = hour * 60 + minute + repeatMins * step;
+            if (totalMins >= 24 * 60) continue;
+            notifications.push({
+              id: notifId++,
+              title: `Recordatorio insistente: ${med.name}`,
+              body: `${patientName}, aún no confirmas tu toma de las ${slot.time}.`,
+              schedule: {
+                on: { hour: Math.floor(totalMins / 60), minute: totalMins % 60 },
+                repeats: false,
+                allowWhileIdle: true,
+              },
+              channelId,
+              actionTypeId: 'DOSE_ACTIONS',
+              extra: {
+                medicationId: med.id,
+                scheduleId: slot.id,
+                isFollowUp: true,
+              },
+            });
+          }
+        }
+      }
     }
 
     if (notifications.length > 0) {
@@ -115,6 +202,44 @@ export async function scheduleDailyDoseNotifications(
   } catch {
     // Do not crash UI if notification scheduling is unavailable
   }
+}
+
+/**
+ * Listens for Android notification button presses ("Ya la tomé" / "Posponer").
+ */
+export function registerNotificationActionHandler(
+  onAction: (payload: {
+    actionId: 'TAKE_DOSE' | 'SNOOZE_DOSE' | 'tap';
+    medicationId: string;
+    scheduleId: string;
+  }) => void
+): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+
+  let handle: { remove: () => Promise<void> } | null = null;
+  LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
+    const extra = event.notification?.extra as
+      | { medicationId?: string; scheduleId?: string }
+      | undefined;
+    if (!extra?.medicationId || !extra?.scheduleId) return;
+    const actionId =
+      event.actionId === 'TAKE_DOSE'
+        ? 'TAKE_DOSE'
+        : event.actionId === 'SNOOZE_DOSE'
+          ? 'SNOOZE_DOSE'
+          : 'tap';
+    onAction({
+      actionId,
+      medicationId: extra.medicationId,
+      scheduleId: extra.scheduleId,
+    });
+  }).then((listener) => {
+    handle = listener;
+  });
+
+  return () => {
+    handle?.remove().catch(() => {});
+  };
 }
 
 /**
@@ -156,6 +281,38 @@ export function registerAppResumeHandler(onResume: () => void): () => void {
   });
 
   return () => {
+    handle?.remove().catch(() => {});
+  };
+}
+
+/**
+ * Listens for Android deep links / App Links (QR scans and WhatsApp ?vincular= / ?aprobar= URLs),
+ * including cold-start launch URLs when the app wasn't running yet.
+ */
+export function registerAppUrlOpenHandler(onUrlOpen: (url: string) => void): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+
+  let active = true;
+  let handle: { remove: () => Promise<void> } | null = null;
+
+  CapacitorApp.getLaunchUrl()
+    .then((launch) => {
+      if (active && launch?.url) {
+        onUrlOpen(launch.url);
+      }
+    })
+    .catch(() => {});
+
+  CapacitorApp.addListener('appUrlOpen', ({ url }) => {
+    if (active && url) {
+      onUrlOpen(url);
+    }
+  }).then((listener) => {
+    handle = listener;
+  });
+
+  return () => {
+    active = false;
     handle?.remove().catch(() => {});
   };
 }

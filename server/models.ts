@@ -33,6 +33,20 @@ const medicationSchema = new Schema(
     schedules: { type: [scheduleSlotSchema], default: [] },
     caregiverNotes: { type: String, default: '' },
     active: { type: Boolean, default: true },
+    frequencyType: {
+      type: String,
+      enum: ['daily', 'specific_days', 'every_n_days', 'interval', 'prn'],
+      default: 'daily',
+    },
+    daysOfWeek: { type: [Number], default: undefined },
+    intervalDays: { type: Number, default: undefined },
+    intervalHours: { type: Number, default: undefined },
+    startDateKey: { type: String, default: undefined },
+    maxDailyUnits: { type: Number, default: undefined },
+    expirationDate: { type: String, default: undefined },
+    batchNumber: { type: String, default: undefined },
+    refillStatus: { type: String, enum: ['none', 'ordered'], default: 'none' },
+    refillOrderedAt: { type: String, default: null },
   },
   { timestamps: true }
 );
@@ -52,6 +66,8 @@ const doseLogSchema = new Schema(
     actedBy: { type: String, enum: ['patient', 'caregiver'], required: true },
     snoozedUntilMinutes: { type: Number },
     deductedUnits: { type: Number, min: 0 },
+    skipReason: { type: String },
+    alarmDismissedAt: { type: String },
   },
   { timestamps: true }
 );
@@ -69,7 +85,15 @@ const activityEventSchema = new Schema(
     timestamp: { type: String, required: true },
     type: {
       type: String,
-      enum: ['taken', 'skipped', 'snoozed', 'restock', 'reminder_sent'],
+      enum: [
+        'taken',
+        'skipped',
+        'snoozed',
+        'restock',
+        'reminder_sent',
+        'alarm_dismissed',
+        'stock_adjusted',
+      ],
       required: true,
     },
     medicationId: { type: String, required: true },
@@ -97,6 +121,9 @@ const pillboxAccountSchema = new Schema(
       escalationMinutes: { type: Number, default: 45 },
       soundEnabled: { type: Boolean, default: true },
       preReminderMinutes: { type: Number, default: 25 },
+      criticalAlertsEnabled: { type: Boolean, default: true },
+      repeatAlarmMinutes: { type: Number, default: 10 },
+      notifyObserversOnMissed: { type: Boolean, default: true },
     },
   },
   { timestamps: true }
@@ -106,7 +133,7 @@ const pairingCodeSchema = new Schema(
   {
     code: { type: String, required: true, unique: true, index: true },
     accountId: { type: String, required: true, index: true },
-    targetRole: { type: String, enum: ['patient', 'caregiver'], required: true },
+    targetRole: { type: String, enum: ['patient', 'caregiver', 'observer'], required: true },
     createdByDeviceId: { type: String, required: true },
     expiresAt: { type: Date, required: true },
     usedAt: { type: Date, default: null },
@@ -122,8 +149,11 @@ const linkedDeviceSchema = new Schema(
   {
     accountId: { type: String, required: true, index: true },
     deviceId: { type: String, required: true },
-    role: { type: String, enum: ['patient', 'caregiver'], required: true },
+    role: { type: String, enum: ['patient', 'caregiver', 'observer'], required: true },
     deviceLabel: { type: String, required: true, trim: true },
+    platform: { type: String, enum: ['android', 'web'], default: 'web' },
+    sessionScope: { type: String, enum: ['persistent', 'session'], default: 'persistent' },
+    expiresAt: { type: Date, default: null },
     tokenHash: { type: String, required: true, unique: true, index: true },
     pairedAt: { type: String, required: true },
     lastSeenAt: { type: String, required: true },
@@ -134,12 +164,37 @@ const linkedDeviceSchema = new Schema(
 
 linkedDeviceSchema.index({ accountId: 1, deviceId: 1 }, { unique: true });
 
+const pairingRequestSchema = new Schema(
+  {
+    requestId: { type: String, required: true, unique: true, index: true },
+    accountId: { type: String, default: null, index: true },
+    code: { type: String, default: null },
+    requestedRole: { type: String, enum: ['patient', 'caregiver', 'observer'], required: true },
+    approvedRole: { type: String, enum: ['patient', 'caregiver', 'observer'], default: null },
+    deviceLabel: { type: String, required: true, trim: true },
+    platform: { type: String, enum: ['android', 'web'], default: 'web' },
+    sessionScope: { type: String, enum: ['persistent', 'session'], default: 'persistent' },
+    origin: { type: String, enum: ['code', 'web-qr'], default: 'code' },
+    status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
+    requestSecretHash: { type: String, required: true },
+    issuedDeviceId: { type: String, default: null },
+    issuedToken: { type: String, default: null },
+    issuedExpiresAt: { type: Date, default: null },
+    issuedLinkedAt: { type: String, default: null },
+    expiresAt: { type: Date, required: true },
+  },
+  { timestamps: true }
+);
+
+// Automatically expire pending/completed handshake requests via MongoDB TTL index
+pairingRequestSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
 const deviceTokenSchema = new Schema(
   {
     accountId: { type: String, required: true, index: true },
     token: { type: String, required: true },
     platform: { type: String, enum: ['android', 'web'], required: true },
-    role: { type: String, enum: ['patient', 'caregiver'], required: true },
+    role: { type: String, enum: ['patient', 'caregiver', 'observer'], required: true },
   },
   { timestamps: true }
 );
@@ -152,6 +207,7 @@ export type ActivityEventDoc = InferSchemaType<typeof activityEventSchema>;
 export type PillboxAccountDoc = InferSchemaType<typeof pillboxAccountSchema>;
 export type PairingCodeDoc = InferSchemaType<typeof pairingCodeSchema>;
 export type LinkedDeviceDoc = InferSchemaType<typeof linkedDeviceSchema>;
+export type PairingRequestDoc = InferSchemaType<typeof pairingRequestSchema>;
 export type DeviceTokenDoc = InferSchemaType<typeof deviceTokenSchema>;
 
 export const MedicationModel =
@@ -166,5 +222,7 @@ export const PairingCodeModel =
   mongoose.models.PairingCode || mongoose.model('PairingCode', pairingCodeSchema);
 export const LinkedDeviceModel =
   mongoose.models.LinkedDevice || mongoose.model('LinkedDevice', linkedDeviceSchema);
+export const PairingRequestModel =
+  mongoose.models.PairingRequest || mongoose.model('PairingRequest', pairingRequestSchema);
 export const DeviceTokenModel =
   mongoose.models.DeviceToken || mongoose.model('DeviceToken', deviceTokenSchema);

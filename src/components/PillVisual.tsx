@@ -3,7 +3,7 @@ import type { PillColor, PillShape } from '../types/pillbox';
 interface PillVisualProps {
   shape: PillShape;
   color: PillColor;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
 }
 
 const COLOR_MAP: Record<PillColor, { primary: string; secondary: string; bg: string; stroke: string }> = {
@@ -46,9 +46,10 @@ const COLOR_MAP: Record<PillColor, { primary: string; secondary: string; bg: str
 };
 
 const SIZE_MAP = {
-  sm: { box: 'h-10 w-10 rounded-xl', svg: 24 },
-  md: { box: 'h-12 w-12 rounded-2xl', svg: 28 },
-  lg: { box: 'h-20 w-20 rounded-3xl', svg: 46 },
+  sm: { box: 'h-10 w-10 rounded-xl border', svg: 26, stroke: 2.8 },
+  md: { box: 'h-14 w-14 rounded-2xl border-2', svg: 36, stroke: 3 },
+  lg: { box: 'h-20 w-20 rounded-3xl border-2', svg: 50, stroke: 3.1 },
+  xl: { box: 'h-24 w-24 sm:h-28 sm:w-28 rounded-3xl border-2', svg: 66, stroke: 3.3 },
 };
 
 export function PillVisual({ shape, color, size = 'md' }: PillVisualProps) {
@@ -57,8 +58,8 @@ export function PillVisual({ shape, color, size = 'md' }: PillVisualProps) {
 
   return (
     <div
-      className={`${dims.box} flex shrink-0 items-center justify-center border border-slate-200/80`}
-      style={{ backgroundColor: palette.bg }}
+      className={`${dims.box} flex shrink-0 items-center justify-center`}
+      style={{ backgroundColor: palette.bg, borderColor: `${palette.stroke}40` }}
       aria-hidden="true"
     >
       <svg
@@ -70,22 +71,63 @@ export function PillVisual({ shape, color, size = 'md' }: PillVisualProps) {
       >
         {shape === 'round' && (
           <>
-            <circle cx="24" cy="24" r="15" fill={palette.secondary} stroke={palette.stroke} strokeWidth="2.5" />
+            <circle
+              cx="24"
+              cy="24"
+              r="16"
+              fill={palette.secondary}
+              stroke={palette.stroke}
+              strokeWidth={dims.stroke}
+            />
             <line
-              x1="13"
+              x1="12"
               y1="24"
-              x2="35"
+              x2="36"
               y2="24"
               stroke={palette.stroke}
-              strokeWidth="2.2"
+              strokeWidth={dims.stroke * 0.9}
               strokeLinecap="round"
             />
-            <circle cx="19" cy="18" r="2.2" fill="#FFFFFF" opacity="0.7" />
+            <circle cx="18.5" cy="17.5" r="2.6" fill="#FFFFFF" opacity="0.85" />
           </>
         )}
 
         {shape === 'oval' && (
           <>
+            <rect
+              x="6"
+              y="13"
+              width="36"
+              height="22"
+              rx="11"
+              fill={palette.secondary}
+              stroke={palette.stroke}
+              strokeWidth={dims.stroke}
+            />
+            <line
+              x1="24"
+              y1="14.5"
+              x2="24"
+              y2="33.5"
+              stroke={palette.stroke}
+              strokeWidth={dims.stroke * 0.9}
+              strokeLinecap="round"
+            />
+            <line
+              x1="12.5"
+              y1="19.5"
+              x2="19"
+              y2="19.5"
+              stroke="#FFFFFF"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              opacity="0.85"
+            />
+          </>
+        )}
+
+        {shape === 'capsule' && (
+          <g transform="rotate(-32 24 24)">
             <rect
               x="7"
               y="14"
@@ -94,64 +136,30 @@ export function PillVisual({ shape, color, size = 'md' }: PillVisualProps) {
               rx="10"
               fill={palette.secondary}
               stroke={palette.stroke}
-              strokeWidth="2.5"
+              strokeWidth={dims.stroke}
             />
-            <line
-              x1="24"
-              y1="15.5"
-              x2="24"
-              y2="32.5"
+            <path
+              d="M24 14H31C36.5228 14 41 18.4772 41 24C41 29.5228 36.5228 34 31 34H24V14Z"
+              fill={palette.primary}
+            />
+            <rect
+              x="7"
+              y="14"
+              width="34"
+              height="20"
+              rx="10"
               stroke={palette.stroke}
-              strokeWidth="2.2"
-              strokeLinecap="round"
+              strokeWidth={dims.stroke}
             />
             <line
               x1="13"
               y1="20"
-              x2="19"
+              x2="19.5"
               y2="20"
               stroke="#FFFFFF"
-              strokeWidth="2.2"
+              strokeWidth="2.4"
               strokeLinecap="round"
-              opacity="0.75"
-            />
-          </>
-        )}
-
-        {shape === 'capsule' && (
-          <g transform="rotate(-32 24 24)">
-            <rect
-              x="8"
-              y="15"
-              width="32"
-              height="18"
-              rx="9"
-              fill={palette.secondary}
-              stroke={palette.stroke}
-              strokeWidth="2.5"
-            />
-            <path
-              d="M24 15H31C35.9706 15 40 19.0294 40 24C40 28.9706 35.9706 33 31 33H24V15Z"
-              fill={palette.primary}
-            />
-            <rect
-              x="8"
-              y="15"
-              width="32"
-              height="18"
-              rx="9"
-              stroke={palette.stroke}
-              strokeWidth="2.5"
-            />
-            <line
-              x1="14"
-              y1="20"
-              x2="20"
-              y2="20"
-              stroke="#FFFFFF"
-              strokeWidth="2"
-              strokeLinecap="round"
-              opacity="0.8"
+              opacity="0.9"
             />
           </g>
         )}
@@ -159,16 +167,16 @@ export function PillVisual({ shape, color, size = 'md' }: PillVisualProps) {
         {shape === 'drops' && (
           <>
             <path
-              d="M24 8C24 8 12 21.5 12 29.5C12 36.1274 17.3726 41 24 41C30.6274 41 36 36.1274 36 29.5C36 21.5 24 8 24 8Z"
+              d="M24 7C24 7 11 21 11 29.5C11 36.6 16.8 42 24 42C31.2 42 37 36.6 37 29.5C37 21 24 7 24 7Z"
               fill={palette.secondary}
               stroke={palette.stroke}
-              strokeWidth="2.5"
+              strokeWidth={dims.stroke}
               strokeLinejoin="round"
             />
             <path
-              d="M18.5 29.5C18.5 32.5 20.8 35 23.8 35.2"
+              d="M18 29.5C18 32.8 20.6 35.5 24 35.7"
               stroke={palette.primary}
-              strokeWidth="2.5"
+              strokeWidth={dims.stroke}
               strokeLinecap="round"
             />
           </>

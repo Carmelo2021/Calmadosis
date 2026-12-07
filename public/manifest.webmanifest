@@ -1,0 +1,10 @@
+{
+  "name": "CalmaDosis — Pastillero digital",
+  "short_name": "CalmaDosis",
+  "description": "Pastillero digital accesible con control de botiquín, recordatorios inteligentes y seguimiento familiar en vivo.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F6F8F7",
+  "theme_color": "#0F766E",
+  "lang": "es"
+}
