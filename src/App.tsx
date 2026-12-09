@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { CaregiverView } from './components/CaregiverView';
 import { MedicationModal } from './components/MedicationModal';
 import { PairingModal } from './components/PairingModal';
@@ -30,6 +31,7 @@ import {
   computeAdherenceStats,
   computeSmartAlerts,
   getDateKey,
+  getFocalDose,
   markAlarmDismissed,
   markDoseSkipped,
   markDoseTaken,
@@ -40,6 +42,7 @@ import {
   undoDoseAction,
 } from './utils/pillboxEngine';
 import {
+  canAccessCaregiverView,
   extractApprovalRequestIdFromSearch,
   extractPairingCodeFromSearch,
   getPairingRoleLabel,
@@ -52,6 +55,7 @@ import {
   registerAppUrlOpenHandler,
   registerNotificationActionHandler,
   scheduleDailyDoseNotifications,
+  syncNextDoseWidget,
   triggerGentleHaptic,
 } from './services/nativeBridge';
 import {
@@ -82,12 +86,18 @@ import {
 } from './services/syncService';
 
 export default function App() {
+  const isNativeMobile = Capacitor.isNativePlatform();
   const [state, setState] = useState<PillboxState>(() => loadPillboxState());
   const [pairingSession, setPairingSession] = useState<PairingSession | null>(() =>
     loadPairingSession()
   );
+  const canOpenCaregiver = canAccessCaregiverView(isNativeMobile, pairingSession?.role);
+  const isPatientLocked = !canOpenCaregiver;
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const existing = loadPairingSession();
+    if (!canAccessCaregiverView(Capacitor.isNativePlatform(), existing?.role)) {
+      return 'patient';
+    }
     return existing?.role === 'caregiver' || existing?.role === 'observer'
       ? 'caregiver'
       : 'patient';
@@ -106,7 +116,7 @@ export default function App() {
     typeof window !== 'undefined' ? extractPairingCodeFromSearch(window.location.search) : null
   );
   const [incomingApprovalId, setIncomingApprovalId] = useState<string | null>(() =>
-    typeof window !== 'undefined'
+    !Capacitor.isNativePlatform() && typeof window !== 'undefined'
       ? extractApprovalRequestIdFromSearch(window.location.search)
       : null
   );
@@ -279,7 +289,10 @@ export default function App() {
 
       if (active && nativeSession) {
         setPairingSession(nativeSession);
-        if (nativeSession.role === 'observer' || nativeSession.role === 'caregiver') {
+        if (
+          canAccessCaregiverView(isNativeMobile, nativeSession.role) &&
+          (nativeSession.role === 'observer' || nativeSession.role === 'caregiver')
+        ) {
           setViewMode('caregiver');
         }
       }
@@ -300,7 +313,18 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [pullLatestFromServer, refreshDevicesList]);
+  }, [isNativeMobile, pullLatestFromServer, refreshDevicesList]);
+
+  // Never allow mobile native app or patient-role sessions to remain in Caregiver view
+  useEffect(() => {
+    if (!isPatientLocked) return;
+    if (viewMode !== 'patient') {
+      setViewMode('patient');
+    }
+    if (pinModalOpen) {
+      setPinModalOpen(false);
+    }
+  }, [isPatientLocked, viewMode, pinModalOpen]);
 
   // Persist locally (Web + Android Preferences), broadcast across tabs, and push to API (debounced)
   useEffect(() => {
@@ -358,7 +382,7 @@ export default function App() {
 
   // Inspect scanned reverse-QR approval link (?aprobar=req-...) on caregiver's device
   useEffect(() => {
-    if (!incomingApprovalId || isObserver) return;
+    if (!incomingApprovalId || isObserver || isPatientLocked) return;
     let active = true;
     (async () => {
       const req = await inspectPairingRequest(incomingApprovalId);
@@ -375,7 +399,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [incomingApprovalId, isObserver]);
+  }, [incomingApprovalId, isObserver, isPatientLocked]);
 
   // Poll active 2-step handshake ticket (code claim or PC reverse-QR) until approved/rejected/expired
   useEffect(() => {
@@ -402,7 +426,7 @@ export default function App() {
         }
         setIncomingPairingCode(null);
 
-        if (result.session.role === 'patient') {
+        if (!canAccessCaregiverView(isNativeMobile, result.session.role)) {
           setViewMode('patient');
           setPairingModalOpen(false);
         } else if (result.session.role === 'observer') {
@@ -437,7 +461,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [activeTicket, applyRemoteStateSafely, refreshDevicesList, showCaregiverFeedback]);
+  }, [activeTicket, isNativeMobile, applyRemoteStateSafely, refreshDevicesList, showCaregiverFeedback]);
 
   // Layer 1: Real-time SSE stream (remote backend) + Layer 2: Multi-tab BroadcastChannel (local)
   useEffect(() => {
@@ -567,15 +591,17 @@ export default function App() {
           setPairingModalOpen(true);
           return;
         }
-        const approvalId = extractApprovalRequestIdFromSearch(parsed.search);
-        if (approvalId) {
-          setIncomingApprovalId(approvalId);
+        if (!isNativeMobile) {
+          const approvalId = extractApprovalRequestIdFromSearch(parsed.search);
+          if (approvalId) {
+            setIncomingApprovalId(approvalId);
+          }
         }
       } catch {
         // Ignore malformed deep link
       }
     });
-  }, []);
+  }, [isNativeMobile]);
 
   // Keep Android local dose notifications in sync on patient devices only (with critical follow-ups)
   useEffect(() => {
@@ -733,7 +759,19 @@ export default function App() {
     [state.medications, state.doseLogs, now]
   );
 
+  // Keep the 2x2 Android Home Screen Widget synced with the patient's focal next dose
+  useEffect(() => {
+    const focal = getFocalDose(todaySchedule);
+    void syncNextDoseWidget(
+      focal,
+      todaySchedule.length,
+      state.profile.patientName,
+      state.reminderSettings.tone
+    );
+  }, [todaySchedule, state.profile.patientName, state.reminderSettings.tone]);
+
   const handleRequestCaregiverMode = () => {
+    if (isPatientLocked) return;
     if (state.profile.caregiverPin.trim().length > 0) {
       setPinModalOpen(true);
     } else {
@@ -1088,7 +1126,7 @@ export default function App() {
 
   return (
     <>
-      {viewMode === 'patient' ? (
+      {viewMode === 'patient' || isPatientLocked ? (
         <PatientView
           now={now}
           schedule={todaySchedule}
@@ -1110,7 +1148,7 @@ export default function App() {
             setLastUndoable(null);
           }}
           onDismissBanner={handleDismissAlarmBanner}
-          onSwitchToCaregiver={handleRequestCaregiverMode}
+          onSwitchToCaregiver={isPatientLocked ? undefined : handleRequestCaregiverMode}
           onOpenQuickConnect={
             !pairingSession
               ? () => {
@@ -1193,18 +1231,25 @@ export default function App() {
       />
 
       <PinModal
-        open={pinModalOpen}
+        open={pinModalOpen && !isPatientLocked}
         expectedPin={state.profile.caregiverPin}
-        onSuccess={() => setViewMode('caregiver')}
+        onSuccess={() => {
+          if (!isPatientLocked) {
+            setViewMode('caregiver');
+          }
+        }}
         onClose={() => setPinModalOpen(false)}
       />
 
       <PairingModal
         open={pairingModalOpen}
-        initialTab={incomingPairingCode || isObserver ? 'claim' : pairingModalInitialTab}
+        initialTab={
+          isPatientLocked || incomingPairingCode || isObserver ? 'claim' : pairingModalInitialTab
+        }
         initialCode={incomingPairingCode}
-        incomingApprovalRequest={incomingApprovalRequest}
+        incomingApprovalRequest={isPatientLocked ? null : incomingApprovalRequest}
         isObserver={isObserver}
+        patientOnly={isPatientLocked}
         patientName={state.profile.patientName}
         caregiverName={state.profile.caregiverName}
         session={pairingSession}

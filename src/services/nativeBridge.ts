@@ -1,10 +1,34 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import type { Medication, ReminderSettings } from '../types/pillbox';
-import { getDateKey, isMedicationScheduledOnDate } from '../utils/pillboxEngine';
+import type {
+  Medication,
+  ReminderSettings,
+  ScheduledDoseItem,
+} from '../types/pillbox';
+import {
+  buildFriendlyReminderCopy,
+  getDateKey,
+  isMedicationScheduledOnDate,
+} from '../utils/pillboxEngine';
 import { playFriendlyChime } from '../utils/sound';
+
+interface NextDoseWidgetPluginInterface {
+  updateWidget(options: {
+    hasDose: boolean;
+    totalCount: number;
+    medicationName?: string;
+    dosageLabel?: string;
+    time?: string;
+    eyebrow?: string;
+    status?: string;
+    shape?: string;
+    color?: string;
+  }): Promise<void>;
+}
+
+const NextDoseWidget = registerPlugin<NextDoseWidgetPluginInterface>('NextDoseWidget');
 
 export function isAndroidNative(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -390,4 +414,43 @@ export function registerAppUrlOpenHandler(onUrlOpen: (url: string) => void): () 
     active = false;
     handle?.remove().catch(() => {});
   };
+}
+
+/**
+ * Updates the 2x2 Android Home Screen Widget with the patient's next medication reminder
+ * and pill shape/color. Safe no-op on Web.
+ */
+export async function syncNextDoseWidget(
+  focalDose: ScheduledDoseItem | null,
+  totalCount: number,
+  patientName: string,
+  tone: ReminderSettings['tone']
+): Promise<void> {
+  if (!isAndroidNative()) return;
+  try {
+    if (!focalDose) {
+      await NextDoseWidget.updateWidget({
+        hasDose: false,
+        totalCount,
+      });
+      return;
+    }
+
+    const copy = buildFriendlyReminderCopy(focalDose, tone, patientName);
+    await NextDoseWidget.updateWidget({
+      hasDose: true,
+      totalCount,
+      medicationName: focalDose.medication.name,
+      dosageLabel: focalDose.medication.dosageLabel,
+      time: focalDose.status === 'snoozed' && focalDose.snoozedUntilLabel
+        ? focalDose.snoozedUntilLabel
+        : focalDose.slot.time,
+      eyebrow: copy.eyebrow,
+      status: focalDose.status,
+      shape: focalDose.medication.shape,
+      color: focalDose.medication.color,
+    });
+  } catch {
+    // Ignore if widget plugin is unavailable
+  }
 }

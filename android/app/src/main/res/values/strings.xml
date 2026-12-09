@@ -4,4 +4,6 @@
     <string name="title_activity_main">CalmaDosis</string>
     <string name="package_name">com.calmadosis.app</string>
     <string name="custom_url_scheme">com.calmadosis.app</string>
+    <string name="widget_name">CalmaDosis · Próxima toma</string>
+    <string name="widget_description">Muestra en 2×2 tu siguiente recordatorio y la pastilla que sigue.</string>
 </resources>

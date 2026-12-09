@@ -52,6 +52,7 @@ interface PairingModalProps {
   initialCode?: string | null;
   incomingApprovalRequest?: PendingPairingRequest | null;
   isObserver?: boolean;
+  patientOnly?: boolean;
   patientName: string;
   caregiverName: string;
   session: PairingSession | null;
@@ -82,6 +83,7 @@ export function PairingModal({
   initialCode = null,
   incomingApprovalRequest = null,
   isObserver = false,
+  patientOnly = false,
   patientName,
   caregiverName,
   session,
@@ -103,7 +105,7 @@ export function PairingModal({
 }: PairingModalProps) {
   const isNative = Capacitor.isNativePlatform();
   const [tab, setTab] = useState<ModalTab>(
-    initialCode || isObserver ? 'claim' : initialTab
+    patientOnly || initialCode || isObserver ? 'claim' : initialTab
   );
   const [targetRole, setTargetRole] = useState<PairingRole>('patient');
   const [webQrRole, setWebQrRole] = useState<PairingRole>('observer');
@@ -126,7 +128,7 @@ export function PairingModal({
 
   useEffect(() => {
     if (!open) return;
-    setTab(initialCode || isObserver ? 'claim' : initialTab);
+    setTab(patientOnly || initialCode || isObserver ? 'claim' : initialTab);
     if (initialCode) {
       setCodeInput(formatPairingCode(initialCode));
     }
@@ -140,7 +142,7 @@ export function PairingModal({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, initialTab, initialCode, isObserver, onClose]);
+  }, [open, initialTab, initialCode, isObserver, patientOnly, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -151,7 +153,7 @@ export function PairingModal({
   if (!open) return null;
 
   const isDirectLinkFlow = Boolean(initialCode);
-  const isScannedApprovalFlow = Boolean(incomingApprovalRequest);
+  const isScannedApprovalFlow = !patientOnly && Boolean(incomingApprovalRequest);
   const countdown = challenge ? formatCountdown(challenge.expiresAt, nowMs) : null;
   const codeExpired = challenge ? new Date(challenge.expiresAt).getTime() <= nowMs : false;
   const ticketCountdown = activeTicket ? formatCountdown(activeTicket.expiresAt, nowMs) : null;
@@ -350,7 +352,8 @@ export function PairingModal({
   })();
 
   const StatusIcon = statusMeta.icon;
-  const showWebQrTab = !isNative && !isObserver && !isDirectLinkFlow && !isScannedApprovalFlow;
+  const showWebQrTab =
+    !patientOnly && !isNative && !isObserver && !isDirectLinkFlow && !isScannedApprovalFlow;
 
   return (
     <div
@@ -370,7 +373,7 @@ export function PairingModal({
               <h2 id="pairing-modal-title" className="truncate text-lg font-bold text-slate-900">
                 {isScannedApprovalFlow
                   ? 'Aprobar dispositivo'
-                  : isDirectLinkFlow
+                  : patientOnly || isDirectLinkFlow
                     ? 'Conectar tu CalmaDosis'
                     : isObserver
                       ? 'Estado y vínculo (Observador)'
@@ -394,7 +397,7 @@ export function PairingModal({
 
         <div className="space-y-5 p-5 sm:p-6">
           {/* Live sync status banner */}
-          {!isDirectLinkFlow && !isScannedApprovalFlow && (
+          {!patientOnly && !isDirectLinkFlow && !isScannedApprovalFlow && (
             <div className={`rounded-2xl border p-4 ${statusMeta.badgeClass}`}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
@@ -443,7 +446,7 @@ export function PairingModal({
           )}
 
           {/* Pending 2-step approval requests (shown prominently for caregivers) */}
-          {!isObserver && allPendingRequests.length > 0 && (
+          {!patientOnly && !isObserver && allPendingRequests.length > 0 && (
             <section
               aria-label="Solicitudes pendientes de aprobación"
               className="space-y-3 rounded-2xl border-2 border-amber-300 bg-amber-50/80 p-4"
@@ -561,7 +564,7 @@ export function PairingModal({
           )}
 
           {/* Mode Tabs */}
-          {!isDirectLinkFlow && !isObserver && !isScannedApprovalFlow && (
+          {!patientOnly && !isDirectLinkFlow && !isObserver && !isScannedApprovalFlow && (
             <div
               role="tablist"
               aria-label="Opciones de vinculación"
@@ -655,7 +658,11 @@ export function PairingModal({
           )}
 
           {/* TAB 1: GENERATE 6-DIGIT CODE + INVITATION QR */}
-          {tab === 'generate' && !isDirectLinkFlow && !isObserver && !isScannedApprovalFlow && (
+          {tab === 'generate' &&
+            !patientOnly &&
+            !isDirectLinkFlow &&
+            !isObserver &&
+            !isScannedApprovalFlow && (
             <div className="space-y-4">
               <div>
                 <span className="block text-sm font-semibold text-slate-800">
@@ -818,7 +825,7 @@ export function PairingModal({
           )}
 
           {/* TAB 2: ENTER 6-DIGIT CODE (AND STEP 2 WAITING VIEW) */}
-          {(tab === 'claim' || isDirectLinkFlow) && !isScannedApprovalFlow && (
+          {(patientOnly || tab === 'claim' || isDirectLinkFlow) && !isScannedApprovalFlow && (
             <>
               {activeTicket && activeTicket.origin === 'code' && !ticketExpired ? (
                 <div className="rounded-3xl border-2 border-teal-200 bg-teal-50/60 p-6 text-center space-y-4">
@@ -853,10 +860,11 @@ export function PairingModal({
                 </div>
               ) : (
                 <form onSubmit={handleSubmitClaim} className="space-y-4">
-                  {isDirectLinkFlow && (
+                  {(isDirectLinkFlow || patientOnly) && (
                     <p className="text-base leading-relaxed text-slate-700">
-                      Tu cuidador te compartió este código para conectar este equipo al pastillero.
-                      Confirma abajo y luego tu cuidador aprobará el acceso:
+                      {isDirectLinkFlow
+                        ? 'Tu cuidador te compartió este código para conectar este equipo al pastillero. Confirma abajo y luego tu cuidador aprobará el acceso:'
+                        : 'Pide a tu cuidador el código de 6 dígitos para conectar este celular al pastillero:'}
                     </p>
                   )}
 
@@ -1120,7 +1128,7 @@ export function PairingModal({
           )}
 
           {/* Linked Devices Security List */}
-          {!isDirectLinkFlow && !isScannedApprovalFlow && (
+          {!patientOnly && !isDirectLinkFlow && !isScannedApprovalFlow && (
             <section className="border-t border-slate-200 pt-5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900">

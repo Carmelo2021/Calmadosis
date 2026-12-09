@@ -66,6 +66,15 @@ export function getRolePermissions(role: PairingRole | null | undefined): RolePe
   };
 }
 
+export function canAccessCaregiverView(
+  isNativeMobile: boolean,
+  role: PairingRole | null | undefined
+): boolean {
+  if (isNativeMobile) return false;
+  if (role === 'patient') return false;
+  return true;
+}
+
 export function normalizePairingCode(raw: string): string {
   return raw.replace(/\D/g, '').slice(0, 6);
 }

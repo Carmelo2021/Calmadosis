@@ -1,8 +1,8 @@
 # Historial de Conversación — CalmaDosis
 
 > **Conversación:** Diagnóstico, Usabilidad Senior, Vinculación Segura, Deploy en Render y Arquitectura Paciente–Cuidador  
-> **Fechas:** 2026-12-03 – 2026-12-07  
-> **Rama activa:** `main` (sincronizada con `origin/main` en `ac606d5`)  
+> **Fechas:** 2026-12-03 – 2026-12-09  
+> **Rama activa:** `main`  
 > **Nota de seguridad:** No se almacenan contraseñas, tokens ni URIs privadas en este archivo.
 
 ---
@@ -343,3 +343,30 @@
 - Ampliado `server/models.ts` con las colecciones normalizadas `MedicationScheduleModel` (`medicationschedules`), `RefillOrderModel` (`refillorders`) y `EscalationAlertModel` (`escalationalerts`), sincronizadas en `server/index.ts`.
 - Creado `server/initDb.ts` (`npm run db:init`) y ejecutado contra MongoDB Atlas (`BD: calmadosis`), materializando las **11 colecciones** con todos sus índices compuestos, únicos y TTL y migrando el perfil inicial a **Margarita**.
 - Sincronizado Android (`npm run cap:sync`), recompilado `app-debug.apk`, creado el commit en `main` e intentado el `push`.
+
+---
+
+## 22. Emulador Android local y Widget móvil 2×2 (`2026-12-09`)
+
+**Usuario:**
+> instala lo necesario en el equipo para probar la apk  
+> hay manera de crear un widget de la aplicación para la versión móvil, puede ser de 2 filas y 2 columnas donde se vea el siguiente recordatorio y la pastilla que sigue.  
+> si
+
+**Asistente:**
+- Configurado el entorno local de pruebas Android (AVD `CalmaDosis_API35` con Android 15 / API 35, aceleración KVM y `swiftshader_indirect`, variables `JAVA_HOME` y `ANDROID_HOME` en `~/.bashrc`).
+- Implementado el widget nativo Android 2×2 (`NextDoseWidgetProvider`, `NextDoseWidgetPlugin`, `PillBitmapRenderer`, layout `widget_next_dose.xml`, `next_dose_widget_info.xml` y badges de estado) sincronizado en vivo desde React vía `syncNextDoseWidget` en `src/services/nativeBridge.ts` y `src/App.tsx`.
+- El widget muestra la hora del siguiente recordatorio, estado (`Ahora`, `Atrasada`, `En pausa`, `Siguiente`, `Al día`), forma y color real de la pastilla y nombre/dosis del medicamento, abriendo la app al tocarlo.
+
+---
+
+## 23. Bloqueo de Vista Cuidador en la aplicación móvil (`2026-12-09`)
+
+**Usuario:**
+> me gustaria que la aplicación movil no permitiera al paciente ver la vista de cuidador  
+> commit y push
+
+**Asistente:**
+- Agregado `canAccessCaregiverView(isNativeMobile, role)` en `src/utils/pairingUtils.ts` y pruebas unitarias en `src/utils/pairingUtils.test.ts` (`22/22` pasando).
+- Bloqueada la entrada a `CaregiverView` y `PinModal` en la app móvil nativa (`Capacitor.isNativePlatform()`) y en sesiones con rol `patient` desde `src/App.tsx`, ocultando el botón `"Cuidador"` en `src/components/PatientView.tsx` y simplificando `src/components/PairingModal.tsx` (`patientOnly`) solo al ingreso de código de 6 dígitos.
+- Actualizado el wrapper de Gradle (`9.7.1`), sincronizado Android (`npm run cap:sync`), compilada e instalada la APK en el emulador `CalmaDosis_API35`, y preparados commit y push en `main`.

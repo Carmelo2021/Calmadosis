@@ -36,7 +36,7 @@ interface PatientViewProps {
   onUndoLastTake: () => void;
   onDismissUndo: () => void;
   onDismissBanner: () => void;
-  onSwitchToCaregiver: () => void;
+  onSwitchToCaregiver?: () => void;
   onOpenQuickConnect?: () => void;
 }
 
@@ -143,29 +143,33 @@ export function PatientView({
             CalmaDosis
           </span>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {onOpenQuickConnect && (
-              <button
-                type="button"
-                onClick={onOpenQuickConnect}
-                aria-label="Conectar este equipo con un código o QR"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100 whitespace-nowrap shrink-0 cursor-pointer sm:text-sm"
-              >
-                <Link2 className="h-5 w-5 text-teal-700" strokeWidth={2.4} aria-hidden="true" />
-                <span className="hidden sm:inline">Conectar con código</span>
-                <span className="sm:hidden">Conectar</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onSwitchToCaregiver}
-              aria-label="Abrir modo cuidador"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Shield className="h-5 w-5 text-teal-700" strokeWidth={2.4} aria-hidden="true" />
-              <span>Cuidador</span>
-            </button>
-          </div>
+          {(onOpenQuickConnect || onSwitchToCaregiver) && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onOpenQuickConnect && (
+                <button
+                  type="button"
+                  onClick={onOpenQuickConnect}
+                  aria-label="Conectar este equipo con un código o QR"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100 whitespace-nowrap shrink-0 cursor-pointer sm:text-sm"
+                >
+                  <Link2 className="h-5 w-5 text-teal-700" strokeWidth={2.4} aria-hidden="true" />
+                  <span className="hidden sm:inline">Conectar con código</span>
+                  <span className="sm:hidden">Conectar</span>
+                </button>
+              )}
+              {onSwitchToCaregiver && (
+                <button
+                  type="button"
+                  onClick={onSwitchToCaregiver}
+                  aria-label="Abrir modo cuidador"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Shield className="h-5 w-5 text-teal-700" strokeWidth={2.4} aria-hidden="true" />
+                  <span>Cuidador</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </header>
 

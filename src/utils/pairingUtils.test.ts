@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildPairingApprovalUrl,
   buildPairingShareUrl,
+  canAccessCaregiverView,
   detectDeviceLabelFromUserAgent,
   extractApprovalRequestIdFromSearch,
   extractPairingCodeFromSearch,
@@ -178,4 +179,20 @@ test('ISO-18004 QR code encoder builds valid finder patterns, timing, and SVG pa
   const svg = buildQrSvgPath('https://calmadosis.onrender.com/?aprobar=req-1234567890abcdef', 4);
   assert.ok(svg.viewBoxSize > qr.size);
   assert.ok(svg.path.startsWith('M') && svg.path.includes('h1v1h-1z'));
+});
+
+test('canAccessCaregiverView blocks native mobile apps and patient sessions while preserving web caregiver/observer access', () => {
+  // Native mobile app: always blocked regardless of pairing role
+  assert.equal(canAccessCaregiverView(true, null), false);
+  assert.equal(canAccessCaregiverView(true, undefined), false);
+  assert.equal(canAccessCaregiverView(true, 'patient'), false);
+  assert.equal(canAccessCaregiverView(true, 'caregiver'), false);
+  assert.equal(canAccessCaregiverView(true, 'observer'), false);
+
+  // Web / PC: blocked for patient role, allowed for unpaired, caregiver, and observer
+  assert.equal(canAccessCaregiverView(false, 'patient'), false);
+  assert.equal(canAccessCaregiverView(false, null), true);
+  assert.equal(canAccessCaregiverView(false, undefined), true);
+  assert.equal(canAccessCaregiverView(false, 'caregiver'), true);
+  assert.equal(canAccessCaregiverView(false, 'observer'), true);
 });
